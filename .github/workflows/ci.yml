@@ -47,7 +47,7 @@ jobs:
           python3 mirage-engine/analysis/adversarial_eval.py
           python3 mirage-engine/analysis/deobfuscation_eval.py
           python3 benchmarks/run_suite.py
-          python3 scripts/demo_v02.py
+          python3 scripts/demo.py
 
   deploy-pages:
     needs: test-and-benchmark

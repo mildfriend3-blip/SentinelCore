@@ -95,9 +95,14 @@ class RemoteAppendCheckpointSink(CheckpointSink):
             headers=self._headers(json_body=True),
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=self._timeout) as resp:
-            if resp.status not in (200, 201, 204):
-                raise RuntimeError(f"Remote checkpoint sink returned HTTP {resp.status}")
+        try:
+            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+                if resp.status not in (200, 201, 204):
+                    raise RuntimeError(f"Remote checkpoint sink returned HTTP {resp.status}")
+        except urllib.error.HTTPError as err:
+            code = err.code
+            err.close()
+            raise RuntimeError(f"Remote checkpoint sink returned HTTP {code}") from None
 
     def fetch_all(self) -> list[dict[str, Any]]:
         req = urllib.request.Request(self.url, headers=self._headers(), method="GET")

@@ -198,14 +198,37 @@ class TestControlCenterAPI(unittest.TestCase):
             self.assertNotIn(rid, rep_body)
             self.assertNotIn(acme_due_id, rep_body)
 
-        # globex operator/auditor cannot hold, verify, or list acme records
+        # globex operator/auditor cannot create in acme, hold, verify, destroy, or list acme records
+        code, _, _ = self._req(
+            "/api/records",
+            method="POST",
+            token=globex_op_tok,
+            body={"label": "cross-org-write", "org_id": "acme", "content": "nope"},
+        )
+        self.assertEqual(code, 403)
+        code, _, _ = self._req(f"/api/records/{acme_due_id}/read", method="POST", token=globex_op_tok, body={})
+        self.assertEqual(code, 403)
         code, _, _ = self._req(f"/api/records/{acme_due_id}/hold", method="POST", token=globex_op_tok, body={"hold": True})
         self.assertEqual(code, 403)
         code, _, _ = self._req(f"/api/records/{acme_due_id}/verify", method="POST", token=globex_aud_tok, body={})
         self.assertEqual(code, 403)
+        code, _, _ = self._req(f"/api/records/{acme_due_id}/destroy", method="POST", token=globex_op_tok, body={})
+        self.assertEqual(code, 403)
         code, g_list, _ = self._req("/api/records", token=globex_op_tok)
         self.assertEqual(code, 200)
         self.assertFalse(any(r["record_id"] == acme_due_id for r in g_list["records"]))
+
+        # Non-admin endpoints blocked for operator/auditor/reader
+        for tok in (alice_tok, globex_aud_tok, bob_tok):
+            for admin_ep, m in (("/api/users", "GET"), ("/api/recovery", "POST"), ("/api/benchmarks/run", "POST")):
+                c, _, _ = self._req(admin_ep, method=m, token=tok, body={} if m == "POST" else None)
+                self.assertEqual(c, 403, msg=f"Expected 403 for {admin_ep}")
+        code, who_g, _ = self._req("/api/whoami", token=globex_aud_tok)
+        self.assertEqual(code, 200)
+        self.assertEqual(who_g["org_id"], "globex")
+        code, pols, _ = self._req("/api/policies", token=bob_tok)
+        self.assertEqual(code, 200)
+        self.assertGreaterEqual(len(pols["policies"]), 4)
 
         # globex operator calling /api/expire must NOT expire acme's due record
         code, g_expire, _ = self._req("/api/expire", method="POST", token=globex_op_tok, body={})

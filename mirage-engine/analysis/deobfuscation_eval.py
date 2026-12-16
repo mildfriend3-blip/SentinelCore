@@ -1,4 +1,4 @@
-"""Independent MirageCC evaluation: LLVM opt -O3 re-simplification & 12-kernel baseline classifier."""
+"""Independent MirageCC evaluation: 24-kernel corpus, 3 baseline classifiers & opt -O3 survival."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -40,13 +41,7 @@ def _extract_kernel_ir(ir_text: str) -> str:
 
 
 def _count_ir_features(ir_text: str) -> dict[str, int]:
-    insns = 0
-    bbs = 0
-    add_sub = 0
-    bitwise = 0
-    branches = 0
-    cmps = 0
-    mem_ops = 0
+    insns = bbs = add_sub = bitwise = branches = cmps = mem_ops = 0
     for ln in ir_text.splitlines():
         if IR_BB_RE.match(ln):
             bbs += 1
@@ -95,10 +90,7 @@ def _kernel_feature_vector(ir_stats: dict[str, int]) -> list[float]:
 def _zscore_stats(vecs: list[list[float]]) -> tuple[list[float], list[float]]:
     dim = len(vecs[0])
     means = [sum(v[d] for v in vecs) / len(vecs) for d in range(dim)]
-    stds = []
-    for d in range(dim):
-        var = sum((v[d] - means[d]) ** 2 for v in vecs) / len(vecs)
-        stds.append(math.sqrt(var) or 1.0)
+    stds = [math.sqrt(sum((v[d] - means[d]) ** 2 for v in vecs) / len(vecs)) or 1.0 for d in range(dim)]
     return means, stds
 
 
@@ -106,25 +98,51 @@ def _norm(v: list[float], means: list[float], stds: list[float]) -> list[float]:
     return [(v[i] - means[i]) / stds[i] for i in range(len(v))]
 
 
-def _predict_nearest_centroid(
-    train_items: list[tuple[str, list[float]]],
-    test_vec: list[float],
-) -> str:
+def _predict_nearest_centroid(train_items: list[tuple[str, list[float]]], test_vec: list[float]) -> str:
     means, stds = _zscore_stats([v for _, v in train_items])
     by_cat: dict[str, list[list[float]]] = {}
     for cat, vec in train_items:
         by_cat.setdefault(cat, []).append(_norm(vec, means, stds))
     target = _norm(test_vec, means, stds)
 
-    best_cat = ""
-    best_dist = float("inf")
+    best_cat, best_dist = "", float("inf")
     for cat, vecs in by_cat.items():
-        dim = len(target)
-        centroid = [sum(v[d] for v in vecs) / len(vecs) for d in range(dim)]
-        dist = sum((target[d] - centroid[d]) ** 2 for d in range(dim))
+        centroid = [sum(v[d] for v in vecs) / len(vecs) for d in range(len(target))]
+        dist = sum((target[d] - centroid[d]) ** 2 for d in range(len(target)))
         if dist < best_dist:
-            best_dist = dist
-            best_cat = cat
+            best_dist, best_cat = dist, cat
+    return best_cat
+
+
+def _predict_knn(train_items: list[tuple[str, list[float]]], test_vec: list[float], k: int = 3) -> str:
+    means, stds = _zscore_stats([v for _, v in train_items])
+    target = _norm(test_vec, means, stds)
+    dists = []
+    for cat, vec in train_items:
+        nv = _norm(vec, means, stds)
+        d = sum((target[i] - nv[i]) ** 2 for i in range(len(target)))
+        dists.append((d, cat))
+    dists.sort(key=lambda x: x[0])
+    top_k = [cat for _, cat in dists[:k]]
+    return Counter(top_k).most_common(1)[0][0]
+
+
+def _predict_gaussian_nb(train_items: list[tuple[str, list[float]]], test_vec: list[float]) -> str:
+    means, stds = _zscore_stats([v for _, v in train_items])
+    by_cat: dict[str, list[list[float]]] = {}
+    for cat, vec in train_items:
+        by_cat.setdefault(cat, []).append(_norm(vec, means, stds))
+    target = _norm(test_vec, means, stds)
+
+    best_cat, best_score = "", -float("inf")
+    for cat, vecs in by_cat.items():
+        score = math.log(len(vecs) / len(train_items))
+        for d in range(len(target)):
+            mu = sum(v[d] for v in vecs) / len(vecs)
+            var = max(sum((v[d] - mu) ** 2 for v in vecs) / len(vecs), 1e-2)
+            score -= 0.5 * (math.log(2 * math.pi * var) + ((target[d] - mu) ** 2) / var)
+        if score > best_score:
+            best_score, best_cat = score, cat
     return best_cat
 
 
@@ -151,7 +169,6 @@ def evaluate_corpus() -> dict[str, Any]:
                 ["opt", f"-load-pass-plugin={PLUGIN_PATH}", "-passes=mirage-cc", "-S", str(base_ll), "-o", str(mir_ll)],
                 check=True,
             )
-            # Evaluate whether LLVM's own -O3 optimizer collapses MirageCC's transformations
             subprocess.run(["opt", "-passes=default<O3>", "-S", str(mir_ll), "-o", str(rec_ll)], check=True)
 
             subprocess.run(["clang", "-O2", str(src), "-o", str(base_bin)], check=True)
@@ -171,9 +188,6 @@ def evaluate_corpus() -> dict[str, Any]:
             survived_ir = max(rec_ir["ir_instructions"] - base_ir["ir_instructions"], 0)
             ir_survival_ratio = round(survived_ir / added_ir, 3)
 
-            base_disasm = analyze_binary(base_bin)
-            mir_disasm = analyze_binary(mir_bin)
-
             records.append(
                 {
                     "kernel": src.name,
@@ -188,8 +202,8 @@ def evaluate_corpus() -> dict[str, Any]:
                         "ir_expansion_survival_ratio": ir_survival_ratio,
                     },
                     "disassembly": {
-                        "baseline": base_disasm,
-                        "mirage": mir_disasm,
+                        "baseline": analyze_binary(base_bin),
+                        "mirage": analyze_binary(mir_bin),
                     },
                     "_base_vec": _kernel_feature_vector(base_ir),
                     "_mir_vec": _kernel_feature_vector(mir_ir),
@@ -197,45 +211,53 @@ def evaluate_corpus() -> dict[str, Any]:
                 }
             )
 
-    base_correct = 0
-    mir_correct = 0
-    rec_correct = 0
-    for i, rec in enumerate(records):
-        train_base = [(r["category"], r["_base_vec"]) for j, r in enumerate(records) if j != i]
-        pred_base = _predict_nearest_centroid(train_base, rec["_base_vec"])
-        pred_mir = _predict_nearest_centroid(train_base, rec["_mir_vec"])
-        pred_rec = _predict_nearest_centroid(train_base, rec["_rec_vec"])
-        rec["baseline_classifier_pred"] = pred_base
-        rec["mirage_classifier_pred"] = pred_mir
-        rec["post_o3_classifier_pred"] = pred_rec
-        if pred_base == rec["category"]:
-            base_correct += 1
-        if pred_mir == rec["category"]:
-            mir_correct += 1
-        if pred_rec == rec["category"]:
-            rec_correct += 1
+    classifiers = {
+        "nearest_centroid": _predict_nearest_centroid,
+        "knn_k3": _predict_knn,
+        "gaussian_nb": _predict_gaussian_nb,
+    }
+    summary_models: dict[str, Any] = {}
+    n = len(records)
+
+    for model_name, fn in classifiers.items():
+        b_ok = m_ok = r_ok = 0
+        for i, rec in enumerate(records):
+            train_base = [(r["category"], r["_base_vec"]) for j, r in enumerate(records) if j != i]
+            if fn(train_base, rec["_base_vec"]) == rec["category"]:
+                b_ok += 1
+            if fn(train_base, rec["_mir_vec"]) == rec["category"]:
+                m_ok += 1
+            if fn(train_base, rec["_rec_vec"]) == rec["category"]:
+                r_ok += 1
+        summary_models[model_name] = {
+            "baseline_accuracy": round(b_ok / max(n, 1), 3),
+            "post_mirage_accuracy": round(m_ok / max(n, 1), 3),
+            "post_opt_o3_accuracy": round(r_ok / max(n, 1), 3),
+            "accuracy_drop_pp": round(((b_ok - m_ok) / max(n, 1)) * 100.0, 1),
+        }
 
     for rec in records:
         del rec["_base_vec"]
         del rec["_mir_vec"]
         del rec["_rec_vec"]
 
-    n = len(records)
     avg_survival = round(sum(r["ir_stages"]["ir_expansion_survival_ratio"] for r in records) / max(n, 1), 3)
+    nc = summary_models["nearest_centroid"]
     return {
-        "evaluation": "MirageCC v0.4 De-obfuscation & Code-Understanding Baseline",
+        "evaluation": "MirageCC v0.5 Multi-Classifier & opt -O3 De-obfuscation Baseline",
         "corpus_size": n,
         "all_behaviours_preserved": all(r["behaviour_preserved"] for r in records),
-        "baseline_classifier_accuracy": round(base_correct / max(n, 1), 3),
-        "post_mirage_classifier_accuracy": round(mir_correct / max(n, 1), 3),
-        "post_opt_o3_classifier_accuracy": round(rec_correct / max(n, 1), 3),
-        "classifier_accuracy_drop": round((base_correct - mir_correct) / max(n, 1), 3),
+        "baseline_classifier_accuracy": nc["baseline_accuracy"],
+        "post_mirage_classifier_accuracy": nc["post_mirage_accuracy"],
+        "post_opt_o3_classifier_accuracy": nc["post_opt_o3_accuracy"],
+        "classifier_accuracy_drop": round(nc["baseline_accuracy"] - nc["post_mirage_accuracy"], 3),
+        "classifier_models": summary_models,
         "avg_post_o3_ir_survival_ratio": avg_survival,
         "methodology_note": (
-            "Evaluates 12 labeled C kernels across 4 categories (algo, auth, cipher, hash): "
-            "(1) functional equivalence after MirageCC, (2) IR expansion survival after LLVM opt -O3 "
-            "re-optimization, and (3) leave-one-out structural nearest-centroid classifier accuracy "
-            "on @kernel IR features before MirageCC, after MirageCC, and after opt -O3 recovery."
+            "Evaluates 24 labeled C kernels across 4 categories (algo, auth, cipher, hash) with 3 independent "
+            "leave-one-out classifiers (NearestCentroid, kNN-3, GaussianNB) and LLVM opt -O3 re-optimization. "
+            "Caveat: accuracy degradation on structural IR classifiers demonstrates feature-distribution shift, "
+            "not resistance against interactive decompilers (Ghidra/IDA) or LLM reverse-engineering agents."
         ),
         "kernels": records,
     }

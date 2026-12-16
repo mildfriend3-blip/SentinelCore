@@ -1,4 +1,4 @@
-"""Tamper-evident SHA-256 hash-chained & HMAC-checkpointed audit ledger."""
+"""Tamper-evident SHA-256 hash-chained & HMAC-checkpointed audit ledger with outbox reconciliation."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def _canonical_json(payload: dict[str, Any]) -> str:
 
 
 class AuditLedger:
-    """Thread-safe SQLite audit log linked via SHA-256 chains and complete HMAC checkpoints."""
+    """Thread-safe SQLite audit log with SHA-256 chains, HMAC tags, and durable checkpoint outbox."""
 
     def __init__(
         self,
@@ -30,9 +30,11 @@ class AuditLedger:
         checkpoint_path: Path | None = None,
         checkpoint_sink: CheckpointSink | None = None,
         lock: threading.RLock | None = None,
+        strict_checkpoints: bool = False,
     ) -> None:
         self.conn = conn
         self._signing_key = signing_key
+        self.strict_checkpoints = strict_checkpoints
         if checkpoint_sink is not None:
             self.checkpoint_sink: CheckpointSink | None = checkpoint_sink
         elif checkpoint_path is not None:
@@ -58,6 +60,16 @@ class AuditLedger:
                 )
                 """
             )
+            self.conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS checkpoint_outbox (
+                    seq INTEGER PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    last_error TEXT NOT NULL DEFAULT ''
+                )
+                """
+            )
             cols = {r[1] for r in self.conn.execute("PRAGMA table_info(audit_events)").fetchall()}
             if "hmac_tag" not in cols:
                 self.conn.execute("ALTER TABLE audit_events ADD COLUMN hmac_tag TEXT NOT NULL DEFAULT ''")
@@ -76,6 +88,44 @@ class AuditLedger:
         ).fetchone()
         return row[0] if row else GENESIS_HASH
 
+    def pending_checkpoint_count(self) -> int:
+        with self._lock:
+            row = self.conn.execute("SELECT COUNT(*) FROM checkpoint_outbox").fetchone()
+            return int(row[0]) if row else 0
+
+    def reconcile_checkpoints(self) -> dict[str, Any]:
+        """Flush pending outbox checkpoints in seq order; keeps failed entries queued for retry."""
+        with self._lock:
+            if not (self.checkpoint_sink and self._signing_key):
+                return {"flushed": 0, "pending": self.pending_checkpoint_count(), "errors": []}
+
+            rows = self.conn.execute(
+                "SELECT seq, payload_json, attempts FROM checkpoint_outbox ORDER BY seq ASC"
+            ).fetchall()
+            flushed = 0
+            errors: list[str] = []
+            for seq, payload_json, attempts in rows:
+                cp = json.loads(payload_json)
+                try:
+                    self.checkpoint_sink.append(cp)
+                    self.conn.execute("DELETE FROM checkpoint_outbox WHERE seq = ?", (seq,))
+                    self.conn.commit()
+                    flushed += 1
+                except Exception as exc:  # noqa: BLE001
+                    err_msg = str(exc)
+                    errors.append(f"seq={seq}: {err_msg}")
+                    self.conn.execute(
+                        "UPDATE checkpoint_outbox SET attempts = ?, last_error = ? WHERE seq = ?",
+                        (attempts + 1, err_msg, seq),
+                    )
+                    self.conn.commit()
+                    break  # Preserve strict ordering on transient sink outage
+            return {
+                "flushed": flushed,
+                "pending": self.pending_checkpoint_count(),
+                "errors": errors,
+            }
+
     def append(
         self,
         event_type: str,
@@ -85,7 +135,7 @@ class AuditLedger:
         timestamp: str | None = None,
         org_id: str = "default",
     ) -> dict[str, Any]:
-        """Append a new hash-chained + HMAC-signed event and return its full record."""
+        """Append a hash-chained + HMAC-signed event and enqueue/flush its external checkpoint."""
         with self._lock:
             ts = timestamp or datetime.now(timezone.utc).isoformat()
             details_obj = details or {}
@@ -112,13 +162,37 @@ class AuditLedger:
                 """,
                 (ts, event_type, org_id, record_id, actor, details_json, prev_hash, entry_hash, hmac_tag),
             )
-            self.conn.commit()
             seq = cur.lastrowid
 
+            checkpoint_synced = True
             if self.checkpoint_sink and self._signing_key:
-                self.checkpoint_sink.append(
-                    {"seq": seq, "entry_hash": entry_hash, "hmac_tag": hmac_tag, "timestamp": ts}
-                )
+                cp = {"seq": seq, "entry_hash": entry_hash, "hmac_tag": hmac_tag, "timestamp": ts}
+                if self.strict_checkpoints:
+                    try:
+                        # First drain any backlog, then push current checkpoint; rollback on failure
+                        backlog = self.conn.execute(
+                            "SELECT seq, payload_json FROM checkpoint_outbox ORDER BY seq ASC"
+                        ).fetchall()
+                        for b_seq, b_json in backlog:
+                            self.checkpoint_sink.append(json.loads(b_json))
+                            self.conn.execute("DELETE FROM checkpoint_outbox WHERE seq = ?", (b_seq,))
+                        self.checkpoint_sink.append(cp)
+                    except Exception as exc:  # noqa: BLE001
+                        self.conn.rollback()
+                        raise RuntimeError(f"Strict checkpoint delivery failed: {exc}") from exc
+                else:
+                    self.conn.execute(
+                        "INSERT INTO checkpoint_outbox (seq, payload_json, attempts, last_error) VALUES (?, ?, 0, '')",
+                        (seq, json.dumps(cp)),
+                    )
+                    self.conn.commit()
+                    rec = self.reconcile_checkpoints()
+                    checkpoint_synced = rec["pending"] == 0
+            else:
+                self.conn.commit()
+
+            if self.strict_checkpoints:
+                self.conn.commit()
 
             return {
                 "seq": seq,
@@ -131,6 +205,7 @@ class AuditLedger:
                 "prev_hash": prev_hash,
                 "entry_hash": entry_hash,
                 "hmac_tag": hmac_tag,
+                "checkpoint_synced": checkpoint_synced,
             }
 
     def list_events(self, limit: int = 100, org_id: str | None = None) -> list[dict[str, Any]]:
@@ -242,6 +317,7 @@ class AuditLedger:
                             f"incomplete checkpoint coverage (missing {len(missing_seqs)} seqs)",
                         )
 
+            pending = self.pending_checkpoint_count()
             if org_id is not None:
                 return {
                     "valid": True,
@@ -260,6 +336,7 @@ class AuditLedger:
                 "hmac_verified": bool(self._signing_key),
                 "external_checkpoints_verified": bool(self.checkpoint_sink and self._signing_key),
                 "external_checkpoint_count": len(checkpoint_seqs),
+                "pending_outbox_checkpoints": pending,
             }
 
     @staticmethod

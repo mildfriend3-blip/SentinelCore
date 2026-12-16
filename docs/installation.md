@@ -1,4 +1,4 @@
-# SentinelCore v0.3 Installation & Hardening Guide
+# SentinelCore v0.5 Installation & Hardening Guide
 
 ## Prerequisites
 - Python 3.10+ with `cryptography` (`pip install -r backend/requirements.txt`)
@@ -13,33 +13,30 @@ cd ..
 ```
 
 ## 2. Generate & Persist Keys Once (Do Not Regenerate Across Restarts)
-Generating a fresh `SENTINELCORE_MASTER_KEY` on every shell session would make previously stored records un-decryptable. Use the idempotent key initializer to generate and persist keys once outside `data/` (`~/.config/sentinelcore/sentinelcore.env`, mode `0600`):
+Use the idempotent key initializer to generate and persist keys once outside `data/` (`~/.config/sentinelcore/sentinelcore.env`, mode `0600`) and store local fallback checkpoints in a separate directory (`~/.local/state/sentinelcore-checkpoints/`):
 
 ```bash
 python3 scripts/init_keys.py
 set -a && source ~/.config/sentinelcore/sentinelcore.env && set +a
 ```
 
-This persists:
-- `SENTINELCORE_MASTER_KEY` (KEK)
-- `SENTINELCORE_AUDIT_KEY` (HMAC-SHA256 audit checkpoint key)
-- `SENTINELCORE_ADMIN_TOKEN` (admin API Bearer token)
-- `SENTINELCORE_CHECKPOINT_PATH` (independent checkpoint log outside `data/`)
-- `SENTINELCORE_CORS_ORIGINS` (strict origin allowlist)
+Optional hardening flags:
+- `SENTINELCORE_CHECKPOINT_URL` & `SENTINELCORE_CHECKPOINT_TOKEN`: Push audit checkpoints to an independent remote append-only HTTP service with separate credentials.
+- `SENTINELCORE_STRICT_CHECKPOINTS=1`: Fail closed and roll back SQLite audit commits if remote checkpoint delivery fails (otherwise events queue in `checkpoint_outbox` for `reconcile_checkpoints()`).
 
-## 3. Run All Tests, 100-Pair Fuzzing & Adversarial Evaluation
+## 3. Run All Tests, 100-Pair Fuzzing & 24-Kernel Evaluation
 ```bash
 python3 halflife-engine/tests/test_halflife.py
 python3 backend/test_api.py
 python3 mirage-engine/tests/fuzz_equivalence.py
 python3 mirage-engine/tests/test_mirage.py
 python3 mirage-engine/analysis/adversarial_eval.py
-python3 scripts/demo_v02.py
+python3 mirage-engine/analysis/deobfuscation_eval.py
+python3 scripts/demo.py
 ```
 
 ## 4. Launch the Control Center
 ```bash
-# Always reload the persisted environment file first
 set -a && source ~/.config/sentinelcore/sentinelcore.env && set +a
 python3 backend/server.py
 ```

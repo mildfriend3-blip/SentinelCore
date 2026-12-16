@@ -279,6 +279,73 @@ class TestHalfLifeEngine(unittest.TestCase):
         # Previously committed records remain intact and decryptable
         self.assertEqual(self.engine.read_record(good["record_id"]), b"intact-data")
 
+    def test_checkpoint_outbox_retry_reconciliation_and_strict_mode(self) -> None:
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from audit.checkpoints import RemoteAppendCheckpointSink
+
+        stored: list[dict] = []
+        state = {"down": True}
+
+        class FlakySinkHandler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):  # noqa: A002
+                pass
+
+            def do_GET(self):  # noqa: N802
+                if state["down"]:
+                    self.send_response(503)
+                    self.end_headers()
+                    return
+                body = json.dumps({"checkpoints": stored}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):  # noqa: N802
+                if state["down"]:
+                    self.send_response(503)
+                    self.end_headers()
+                    return
+                length = int(self.headers.get("Content-Length", "0"))
+                stored.append(json.loads(self.rfile.read(length).decode("utf-8")))
+                self.send_response(201)
+                self.end_headers()
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), FlakySinkHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            url = f"http://127.0.0.1:{srv.server_address[1]}/checkpoints"
+            sink = RemoteAppendCheckpointSink(url=url)
+
+            # 1. Outbox mode queues during outage and reconciles upon recovery
+            with tempfile.TemporaryDirectory() as td1:
+                eng1 = HalfLifeEngine(td1, checkpoint_sink=sink, strict_checkpoints=False)
+                eng1.create_record("queued-during-outage", b"payload")
+                self.assertEqual(eng1.audit.pending_checkpoint_count(), 1)
+                self.assertFalse(eng1.audit.verify_chain()["valid"])
+
+                state["down"] = False
+                rec_res = eng1.audit.reconcile_checkpoints()
+                self.assertEqual(rec_res["flushed"], 1)
+                self.assertEqual(rec_res["pending"], 0)
+                self.assertTrue(eng1.audit.verify_chain()["valid"])
+                eng1.close()
+
+            # 2. Strict mode rolls back SQLite event when remote sink is down
+            state["down"] = True
+            with tempfile.TemporaryDirectory() as td2:
+                eng2 = HalfLifeEngine(td2, checkpoint_sink=sink, strict_checkpoints=True)
+                with self.assertRaises(RuntimeError):
+                    eng2.audit.append("STRICT_TEST", "rec_1", "tester", {})
+                self.assertEqual(len(eng2.audit.list_events()), 0)
+                eng2.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

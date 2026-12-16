@@ -64,6 +64,7 @@ class HalfLifeEngine:
         master_key: bytes | None = None,
         checkpoint_path: str | Path | None = None,
         checkpoint_sink: CheckpointSink | None = None,
+        strict_checkpoints: bool | None = None,
     ) -> None:
         self.base_dir = Path(base_dir)
         self.vault_dir = self.base_dir / "vault"
@@ -94,6 +95,11 @@ class HalfLifeEngine:
         else:
             self.checkpoint_sink = _default_checkpoint_sink(self.base_dir, config_dir=config_dir)
 
+        strict_flag = (
+            strict_checkpoints
+            if strict_checkpoints is not None
+            else os.environ.get("SENTINELCORE_STRICT_CHECKPOINTS") == "1"
+        )
         self.checkpoint_path = getattr(self.checkpoint_sink, "path", None)
         self._checkpoints_co_located = not self.checkpoint_sink.is_independent
         self.audit = AuditLedger(
@@ -101,6 +107,7 @@ class HalfLifeEngine:
             signing_key=self.key_provider.audit_signing_key,
             checkpoint_sink=self.checkpoint_sink,
             lock=self._lock,
+            strict_checkpoints=strict_flag,
         )
 
     def _init_schema(self) -> None:

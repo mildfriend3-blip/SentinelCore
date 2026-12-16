@@ -368,42 +368,49 @@ def _z3_lift_single_bb_expr(fn_ir: str, z3_mod: Any) -> tuple[Any, dict[str, Any
             return z3_mod.BitVecVal(1, 1)
         if tok == "false":
             return z3_mod.BitVecVal(0, 1)
+        if tok.startswith("%") or tok.startswith("@"):
+            raise ValueError(f"Unsupported symbol {tok}")
         return z3_mod.BitVecVal(int(tok), bw)
 
     ret_expr = None
-    for ln in fn_ir.splitlines()[1:]:
-        s = ln.strip()
-        if not s or s.endswith(":") or s.startswith(";") or s == "}":
-            continue
-        if any(kw in s for kw in ("phi ", "call ", " load ", " store ", "alloca ")):
-            return None
-        m_ret = re.match(r"^ret\s+i(\d+)\s+([^\s,]+)", s)
-        if m_ret:
-            ret_expr = _val(m_ret.group(2), int(m_ret.group(1)))
-            continue
-        m_bin = SSA_BINOP_RE.match(ln)
-        if m_bin:
-            dst, op, a_s, b_s = m_bin.groups()
-            bw = 64 if re.search(r"\bi64\b", s) else 32
-            a, b = _val(a_s, bw), _val(b_s, bw)
-            if op == "add":
-                env[dst] = a + b
-            elif op == "sub":
-                env[dst] = a - b
-            elif op == "mul":
-                env[dst] = a * b
-            elif op == "xor":
-                env[dst] = a ^ b
-            elif op == "and":
-                env[dst] = a & b
-            elif op == "or":
-                env[dst] = a | b
-            elif op == "shl":
-                env[dst] = a << b
-            elif op == "lshr":
-                env[dst] = z3_mod.LShR(a, b)
-            elif op == "ashr":
-                env[dst] = a >> b
+    try:
+        for ln in fn_ir.splitlines()[1:]:
+            s = ln.strip()
+            if not s or s.endswith(":") or s.startswith(";") or s == "}":
+                continue
+            if re.search(r"\b(phi|call|load|store|alloca|br|switch)\b", s):
+                return None
+            m_ret = re.match(r"^ret\s+i(\d+)\s+([^\s,]+)", s)
+            if m_ret:
+                ret_expr = _val(m_ret.group(2), int(m_ret.group(1)))
+                continue
+            m_bin = SSA_BINOP_RE.match(ln)
+            if m_bin:
+                dst, op, a_s, b_s = m_bin.groups()
+                bw = 64 if re.search(r"\bi64\b", s) else 32
+                a, b = _val(a_s, bw), _val(b_s, bw)
+                if op == "add":
+                    env[dst] = a + b
+                elif op == "sub":
+                    env[dst] = a - b
+                elif op == "mul":
+                    env[dst] = a * b
+                elif op == "xor":
+                    env[dst] = a ^ b
+                elif op == "and":
+                    env[dst] = a & b
+                elif op == "or":
+                    env[dst] = a | b
+                elif op == "shl":
+                    env[dst] = a << b
+                elif op == "lshr":
+                    env[dst] = z3_mod.LShR(a, b)
+                elif op == "ashr":
+                    env[dst] = a >> b
+            else:
+                return None
+    except ValueError:
+        return None
     return (ret_expr, env) if ret_expr is not None else None
 
 

@@ -13,7 +13,7 @@ if str(MIRAGE_DIR / "benchmarks") not in sys.path:
 if str(MIRAGE_DIR / "analysis") not in sys.path:
     sys.path.insert(0, str(MIRAGE_DIR / "analysis"))
 
-from re_workflow_eval import _measure_llvm_dot_cfg, analyze_stripped_native_cfg, run_pattern_deobfuscation_oracle
+from re_workflow_eval import _measure_llvm_dot_cfg, _z3_lift_single_bb_expr, analyze_stripped_native_cfg, run_pattern_deobfuscation_oracle
 from run_benchmarks import _measure_runs, run_all
 
 
@@ -100,6 +100,23 @@ entry:
             self.assertGreaterEqual(cfg["basic_blocks"], 1)
             self.assertGreaterEqual(cfg["cyclomatic_complexity"], 1)
             self.assertLessEqual(abs(dot_cfg["dot_basic_blocks"] - cfg["basic_blocks"]), 2)
+
+        # Ensure _z3_lift_single_bb_expr handles unsupported symbols cleanly without crashing
+        class _DummyZ3:
+            @staticmethod
+            def BitVec(name, bw):
+                return 1
+
+            @staticmethod
+            def BitVecVal(val, bw):
+                return val
+
+            @staticmethod
+            def LShR(a, b):
+                return a >> b
+
+        self.assertIsNone(_z3_lift_single_bb_expr("define i32 @kernel(i32 %0) {\n  %1 = add i32 %75, 1\n  ret i32 %1\n}\n", _DummyZ3))
+        self.assertIsNotNone(_z3_lift_single_bb_expr("define i32 @kernel(i32 %0) {\n  %1 = add i32 %0, 5\n  ret i32 %1\n}\n", _DummyZ3))
 
 
 if __name__ == "__main__":

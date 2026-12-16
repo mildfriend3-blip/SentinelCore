@@ -1,4 +1,4 @@
-"""Reproducible end-to-end demonstration for SentinelCore v0.6."""
+"""Reproducible end-to-end demonstration for SentinelCore v0.7."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from run_benchmarks import benchmark_sample
 
 
 def main() -> None:
-    print("=== SentinelCore v0.6 Reproducible Demo ===")
+    print("=== SentinelCore v0.7 Reproducible Demo ===")
     os.environ["SENTINELCORE_MASTER_KEY"] = generate_key().hex()
 
     with tempfile.TemporaryDirectory() as tmp:

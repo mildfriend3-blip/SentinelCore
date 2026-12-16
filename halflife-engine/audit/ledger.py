@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import sqlite3
 import threading
 from datetime import datetime, timezone
@@ -108,6 +109,8 @@ class AuditLedger:
                 cp = json.loads(payload_json)
                 try:
                     self.checkpoint_sink.append(cp)
+                    if os.environ.get("SENTINELCORE_CRASH_HOOK") == "after_sink_append":
+                        os._exit(137)
                     self.conn.execute("DELETE FROM checkpoint_outbox WHERE seq = ?", (seq,))
                     self.conn.commit()
                     flushed += 1
@@ -173,6 +176,8 @@ class AuditLedger:
                     (seq, json.dumps(cp)),
                 )
                 self.conn.commit()
+                if os.environ.get("SENTINELCORE_CRASH_HOOK") == "after_sqlite_commit":
+                    os._exit(137)
 
                 # Step 2: Flush idempotently; in strict mode, compensate local DB on sink failure
                 rec = self.reconcile_checkpoints()

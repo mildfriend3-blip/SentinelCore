@@ -1,5 +1,5 @@
 {
-  "generated_at_epoch": 1797425610.744852,
+  "generated_at_epoch": 1797426455.3890398,
   "halflife": {
     "engine": "HalfLifeFS",
     "audit_chain_valid": true,
@@ -9,27 +9,27 @@
         "plaintext_bytes": 256,
         "ciphertext_bytes": 272,
         "storage_overhead_bytes": 16,
-        "encrypt_ms": 5.763,
-        "decrypt_ms": 2.276,
-        "erase_and_verify_ms": 5.861,
+        "encrypt_ms": 59.344,
+        "decrypt_ms": 6.35,
+        "erase_and_verify_ms": 32.749,
         "deletion_verified": true
       },
       {
         "plaintext_bytes": 4096,
         "ciphertext_bytes": 4112,
         "storage_overhead_bytes": 16,
-        "encrypt_ms": 3.216,
-        "decrypt_ms": 2.032,
-        "erase_and_verify_ms": 4.167,
+        "encrypt_ms": 46.554,
+        "decrypt_ms": 4.725,
+        "erase_and_verify_ms": 36.201,
         "deletion_verified": true
       },
       {
         "plaintext_bytes": 65536,
         "ciphertext_bytes": 65552,
         "storage_overhead_bytes": 16,
-        "encrypt_ms": 3.629,
-        "decrypt_ms": 3.093,
-        "erase_and_verify_ms": 4.701,
+        "encrypt_ms": 45.444,
+        "decrypt_ms": 18.076,
+        "erase_and_verify_ms": 29.146,
         "deletion_verified": true
       }
     ]
@@ -49,9 +49,31 @@
         "baseline_size_bytes": 6136,
         "mirage_size_bytes": 6232,
         "binary_size_overhead_pct": 1.56,
-        "baseline_avg_ms": 6.149,
-        "mirage_avg_ms": 7.8,
-        "execution_time_overhead_pct": 26.85,
+        "baseline_avg_ms": 7.119,
+        "mirage_avg_ms": 7.35,
+        "baseline_timing_stats": {
+          "trials": 15,
+          "warmup_discarded": 2,
+          "median_ms": 7.119,
+          "mean_ms": 7.61,
+          "stdev_ms": 1.568,
+          "variance_ms2": 2.4573,
+          "iqr_ms": 0.885,
+          "min_ms": 6.021,
+          "max_ms": 11.122
+        },
+        "mirage_timing_stats": {
+          "trials": 15,
+          "warmup_discarded": 2,
+          "median_ms": 7.35,
+          "mean_ms": 7.825,
+          "stdev_ms": 1.314,
+          "variance_ms2": 1.7261,
+          "iqr_ms": 0.951,
+          "min_ms": 6.885,
+          "max_ms": 11.885
+        },
+        "execution_time_overhead_pct": 3.24,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1421,
@@ -98,9 +120,31 @@
         "baseline_size_bytes": 6296,
         "mirage_size_bytes": 6344,
         "binary_size_overhead_pct": 0.76,
-        "baseline_avg_ms": 5.628,
-        "mirage_avg_ms": 6.405,
-        "execution_time_overhead_pct": 13.81,
+        "baseline_avg_ms": 6.848,
+        "mirage_avg_ms": 8.91,
+        "baseline_timing_stats": {
+          "trials": 15,
+          "warmup_discarded": 2,
+          "median_ms": 6.848,
+          "mean_ms": 7.536,
+          "stdev_ms": 1.497,
+          "variance_ms2": 2.2421,
+          "iqr_ms": 2.144,
+          "min_ms": 5.89,
+          "max_ms": 10.544
+        },
+        "mirage_timing_stats": {
+          "trials": 15,
+          "warmup_discarded": 2,
+          "median_ms": 8.91,
+          "mean_ms": 11.634,
+          "stdev_ms": 5.398,
+          "variance_ms2": 29.1394,
+          "iqr_ms": 10.453,
+          "min_ms": 5.655,
+          "max_ms": 20.831
+        },
+        "execution_time_overhead_pct": 30.11,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1551,
@@ -147,9 +191,31 @@
         "baseline_size_bytes": 6528,
         "mirage_size_bytes": 6656,
         "binary_size_overhead_pct": 1.96,
-        "baseline_avg_ms": 5.501,
-        "mirage_avg_ms": 5.308,
-        "execution_time_overhead_pct": -3.51,
+        "baseline_avg_ms": 8.033,
+        "mirage_avg_ms": 11.375,
+        "baseline_timing_stats": {
+          "trials": 15,
+          "warmup_discarded": 2,
+          "median_ms": 8.033,
+          "mean_ms": 8.889,
+          "stdev_ms": 3.005,
+          "variance_ms2": 9.032,
+          "iqr_ms": 5.312,
+          "min_ms": 5.953,
+          "max_ms": 15.579
+        },
+        "mirage_timing_stats": {
+          "trials": 15,
+          "warmup_discarded": 2,
+          "median_ms": 11.375,
+          "mean_ms": 14.508,
+          "stdev_ms": 7.288,
+          "variance_ms2": 53.115,
+          "iqr_ms": 13.739,
+          "min_ms": 7.586,
+          "max_ms": 31.832
+        },
+        "execution_time_overhead_pct": 41.6,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1768,
@@ -196,9 +262,31 @@
         "baseline_size_bytes": 6272,
         "mirage_size_bytes": 6368,
         "binary_size_overhead_pct": 1.53,
-        "baseline_avg_ms": 5.567,
-        "mirage_avg_ms": 5.186,
-        "execution_time_overhead_pct": -6.84,
+        "baseline_avg_ms": 8.289,
+        "mirage_avg_ms": 7.804,
+        "baseline_timing_stats": {
+          "trials": 15,
+          "warmup_discarded": 2,
+          "median_ms": 8.289,
+          "mean_ms": 9.723,
+          "stdev_ms": 4.249,
+          "variance_ms2": 18.0574,
+          "iqr_ms": 3.953,
+          "min_ms": 5.854,
+          "max_ms": 20.573
+        },
+        "mirage_timing_stats": {
+          "trials": 15,
+          "warmup_discarded": 2,
+          "median_ms": 7.804,
+          "mean_ms": 7.803,
+          "stdev_ms": 1.807,
+          "variance_ms2": 3.2645,
+          "iqr_ms": 1.91,
+          "min_ms": 5.792,
+          "max_ms": 12.829
+        },
+        "execution_time_overhead_pct": -5.85,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1517,
@@ -245,9 +333,31 @@
         "baseline_size_bytes": 6480,
         "mirage_size_bytes": 6608,
         "binary_size_overhead_pct": 1.98,
-        "baseline_avg_ms": 9.376,
-        "mirage_avg_ms": 24.316,
-        "execution_time_overhead_pct": 159.34,
+        "baseline_avg_ms": 16.421,
+        "mirage_avg_ms": 26.179,
+        "baseline_timing_stats": {
+          "trials": 15,
+          "warmup_discarded": 2,
+          "median_ms": 16.421,
+          "mean_ms": 16.803,
+          "stdev_ms": 3.055,
+          "variance_ms2": 9.3346,
+          "iqr_ms": 5.007,
+          "min_ms": 10.916,
+          "max_ms": 21.362
+        },
+        "mirage_timing_stats": {
+          "trials": 15,
+          "warmup_discarded": 2,
+          "median_ms": 26.179,
+          "mean_ms": 26.257,
+          "stdev_ms": 1.621,
+          "variance_ms2": 2.6281,
+          "iqr_ms": 1.622,
+          "min_ms": 24.119,
+          "max_ms": 29.462
+        },
+        "execution_time_overhead_pct": 59.42,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1672,
@@ -296,9 +406,31 @@
         "baseline_size_bytes": 6344,
         "mirage_size_bytes": 6536,
         "binary_size_overhead_pct": 3.03,
-        "baseline_avg_ms": 8.489,
-        "mirage_avg_ms": 9.781,
-        "execution_time_overhead_pct": 15.22,
+        "baseline_avg_ms": 9.794,
+        "mirage_avg_ms": 9.968,
+        "baseline_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 9.794,
+          "mean_ms": 9.869,
+          "stdev_ms": 1.779,
+          "variance_ms2": 3.1661,
+          "iqr_ms": 2.487,
+          "min_ms": 7.964,
+          "max_ms": 13.262
+        },
+        "mirage_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 9.968,
+          "mean_ms": 10.208,
+          "stdev_ms": 1.022,
+          "variance_ms2": 1.0449,
+          "iqr_ms": 1.368,
+          "min_ms": 9.133,
+          "max_ms": 12.128
+        },
+        "execution_time_overhead_pct": 1.78,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1601,
@@ -345,9 +477,31 @@
         "baseline_size_bytes": 6416,
         "mirage_size_bytes": 6592,
         "binary_size_overhead_pct": 2.74,
-        "baseline_avg_ms": 6.031,
-        "mirage_avg_ms": 6.703,
-        "execution_time_overhead_pct": 11.14,
+        "baseline_avg_ms": 7.809,
+        "mirage_avg_ms": 8.269,
+        "baseline_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 7.809,
+          "mean_ms": 8.0,
+          "stdev_ms": 1.41,
+          "variance_ms2": 1.9881,
+          "iqr_ms": 0.868,
+          "min_ms": 6.429,
+          "max_ms": 11.228
+        },
+        "mirage_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 8.269,
+          "mean_ms": 9.066,
+          "stdev_ms": 2.772,
+          "variance_ms2": 7.6864,
+          "iqr_ms": 2.388,
+          "min_ms": 6.701,
+          "max_ms": 15.741
+        },
+        "execution_time_overhead_pct": 5.89,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1655,
@@ -394,9 +548,31 @@
         "baseline_size_bytes": 6928,
         "mirage_size_bytes": 7168,
         "binary_size_overhead_pct": 3.46,
-        "baseline_avg_ms": 6.046,
-        "mirage_avg_ms": 6.593,
-        "execution_time_overhead_pct": 9.05,
+        "baseline_avg_ms": 6.376,
+        "mirage_avg_ms": 6.216,
+        "baseline_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 6.376,
+          "mean_ms": 6.591,
+          "stdev_ms": 1.431,
+          "variance_ms2": 2.0487,
+          "iqr_ms": 1.195,
+          "min_ms": 5.267,
+          "max_ms": 9.988
+        },
+        "mirage_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 6.216,
+          "mean_ms": 6.142,
+          "stdev_ms": 0.42,
+          "variance_ms2": 0.1761,
+          "iqr_ms": 0.513,
+          "min_ms": 5.421,
+          "max_ms": 6.68
+        },
+        "execution_time_overhead_pct": -2.51,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 2148,
@@ -443,9 +619,31 @@
         "baseline_size_bytes": 6528,
         "mirage_size_bytes": 6672,
         "binary_size_overhead_pct": 2.21,
-        "baseline_avg_ms": 6.86,
-        "mirage_avg_ms": 6.599,
-        "execution_time_overhead_pct": -3.8,
+        "baseline_avg_ms": 6.369,
+        "mirage_avg_ms": 6.933,
+        "baseline_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 6.369,
+          "mean_ms": 7.002,
+          "stdev_ms": 1.299,
+          "variance_ms2": 1.6863,
+          "iqr_ms": 1.645,
+          "min_ms": 5.845,
+          "max_ms": 9.805
+        },
+        "mirage_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 6.933,
+          "mean_ms": 7.439,
+          "stdev_ms": 2.313,
+          "variance_ms2": 5.3519,
+          "iqr_ms": 0.835,
+          "min_ms": 5.431,
+          "max_ms": 13.062
+        },
+        "execution_time_overhead_pct": 8.86,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1714,
@@ -492,9 +690,31 @@
         "baseline_size_bytes": 6592,
         "mirage_size_bytes": 6784,
         "binary_size_overhead_pct": 2.91,
-        "baseline_avg_ms": 52.217,
-        "mirage_avg_ms": 68.739,
-        "execution_time_overhead_pct": 31.64,
+        "baseline_avg_ms": 47.154,
+        "mirage_avg_ms": 68.261,
+        "baseline_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 47.154,
+          "mean_ms": 47.196,
+          "stdev_ms": 0.714,
+          "variance_ms2": 0.5103,
+          "iqr_ms": 0.494,
+          "min_ms": 46.466,
+          "max_ms": 48.905
+        },
+        "mirage_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 68.261,
+          "mean_ms": 68.78,
+          "stdev_ms": 1.147,
+          "variance_ms2": 1.3166,
+          "iqr_ms": 1.615,
+          "min_ms": 67.59,
+          "max_ms": 71.138
+        },
+        "execution_time_overhead_pct": 44.76,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1784,
@@ -541,9 +761,31 @@
         "baseline_size_bytes": 6136,
         "mirage_size_bytes": 6232,
         "binary_size_overhead_pct": 1.56,
-        "baseline_avg_ms": 8.102,
-        "mirage_avg_ms": 15.124,
-        "execution_time_overhead_pct": 86.67,
+        "baseline_avg_ms": 6.623,
+        "mirage_avg_ms": 6.648,
+        "baseline_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 6.623,
+          "mean_ms": 7.394,
+          "stdev_ms": 1.95,
+          "variance_ms2": 3.8016,
+          "iqr_ms": 0.63,
+          "min_ms": 5.724,
+          "max_ms": 12.046
+        },
+        "mirage_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 6.648,
+          "mean_ms": 7.635,
+          "stdev_ms": 1.463,
+          "variance_ms2": 2.1399,
+          "iqr_ms": 1.822,
+          "min_ms": 6.45,
+          "max_ms": 10.63
+        },
+        "execution_time_overhead_pct": 0.38,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1421,
@@ -590,9 +832,31 @@
         "baseline_size_bytes": 6296,
         "mirage_size_bytes": 6344,
         "binary_size_overhead_pct": 0.76,
-        "baseline_avg_ms": 7.959,
-        "mirage_avg_ms": 9.097,
-        "execution_time_overhead_pct": 14.3,
+        "baseline_avg_ms": 6.518,
+        "mirage_avg_ms": 5.465,
+        "baseline_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 6.518,
+          "mean_ms": 6.85,
+          "stdev_ms": 1.377,
+          "variance_ms2": 1.8951,
+          "iqr_ms": 1.076,
+          "min_ms": 5.108,
+          "max_ms": 9.208
+        },
+        "mirage_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 5.465,
+          "mean_ms": 5.619,
+          "stdev_ms": 0.714,
+          "variance_ms2": 0.5096,
+          "iqr_ms": 0.242,
+          "min_ms": 5.191,
+          "max_ms": 7.481
+        },
+        "execution_time_overhead_pct": -16.16,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1551,
@@ -639,9 +903,31 @@
         "baseline_size_bytes": 6528,
         "mirage_size_bytes": 6656,
         "binary_size_overhead_pct": 1.96,
-        "baseline_avg_ms": 20.122,
-        "mirage_avg_ms": 19.282,
-        "execution_time_overhead_pct": -4.17,
+        "baseline_avg_ms": 7.526,
+        "mirage_avg_ms": 6.923,
+        "baseline_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 7.526,
+          "mean_ms": 7.62,
+          "stdev_ms": 0.586,
+          "variance_ms2": 0.3438,
+          "iqr_ms": 0.709,
+          "min_ms": 6.92,
+          "max_ms": 8.745
+        },
+        "mirage_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 6.923,
+          "mean_ms": 7.132,
+          "stdev_ms": 1.257,
+          "variance_ms2": 1.5793,
+          "iqr_ms": 0.821,
+          "min_ms": 5.66,
+          "max_ms": 9.862
+        },
+        "execution_time_overhead_pct": -8.01,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1768,
@@ -688,9 +974,31 @@
         "baseline_size_bytes": 6272,
         "mirage_size_bytes": 6368,
         "binary_size_overhead_pct": 1.53,
-        "baseline_avg_ms": 11.119,
-        "mirage_avg_ms": 11.821,
-        "execution_time_overhead_pct": 6.31,
+        "baseline_avg_ms": 6.082,
+        "mirage_avg_ms": 9.478,
+        "baseline_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 6.082,
+          "mean_ms": 7.28,
+          "stdev_ms": 3.439,
+          "variance_ms2": 11.8255,
+          "iqr_ms": 2.59,
+          "min_ms": 4.942,
+          "max_ms": 15.851
+        },
+        "mirage_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 9.478,
+          "mean_ms": 9.697,
+          "stdev_ms": 4.217,
+          "variance_ms2": 17.7854,
+          "iqr_ms": 6.824,
+          "min_ms": 5.114,
+          "max_ms": 15.868
+        },
+        "execution_time_overhead_pct": 55.84,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1517,
@@ -737,9 +1045,31 @@
         "baseline_size_bytes": 6480,
         "mirage_size_bytes": 6608,
         "binary_size_overhead_pct": 1.98,
-        "baseline_avg_ms": 12.533,
-        "mirage_avg_ms": 29.377,
-        "execution_time_overhead_pct": 134.4,
+        "baseline_avg_ms": 13.626,
+        "mirage_avg_ms": 26.106,
+        "baseline_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 13.626,
+          "mean_ms": 13.458,
+          "stdev_ms": 2.958,
+          "variance_ms2": 8.7502,
+          "iqr_ms": 3.893,
+          "min_ms": 9.387,
+          "max_ms": 19.001
+        },
+        "mirage_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 26.106,
+          "mean_ms": 27.113,
+          "stdev_ms": 2.664,
+          "variance_ms2": 7.0951,
+          "iqr_ms": 3.118,
+          "min_ms": 24.06,
+          "max_ms": 31.89
+        },
+        "execution_time_overhead_pct": 91.59,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1672,
@@ -786,9 +1116,31 @@
         "baseline_size_bytes": 6136,
         "mirage_size_bytes": 6232,
         "binary_size_overhead_pct": 1.56,
-        "baseline_avg_ms": 10.428,
-        "mirage_avg_ms": 10.393,
-        "execution_time_overhead_pct": -0.34,
+        "baseline_avg_ms": 6.821,
+        "mirage_avg_ms": 7.039,
+        "baseline_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 6.821,
+          "mean_ms": 7.093,
+          "stdev_ms": 1.051,
+          "variance_ms2": 1.1056,
+          "iqr_ms": 1.389,
+          "min_ms": 5.836,
+          "max_ms": 8.739
+        },
+        "mirage_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 7.039,
+          "mean_ms": 8.277,
+          "stdev_ms": 2.388,
+          "variance_ms2": 5.7018,
+          "iqr_ms": 2.011,
+          "min_ms": 6.444,
+          "max_ms": 12.403
+        },
+        "execution_time_overhead_pct": 3.2,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1421,
@@ -835,9 +1187,31 @@
         "baseline_size_bytes": 6296,
         "mirage_size_bytes": 6344,
         "binary_size_overhead_pct": 0.76,
-        "baseline_avg_ms": 6.431,
-        "mirage_avg_ms": 7.722,
-        "execution_time_overhead_pct": 20.07,
+        "baseline_avg_ms": 7.516,
+        "mirage_avg_ms": 6.448,
+        "baseline_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 7.516,
+          "mean_ms": 7.831,
+          "stdev_ms": 1.344,
+          "variance_ms2": 1.8051,
+          "iqr_ms": 1.255,
+          "min_ms": 6.364,
+          "max_ms": 10.947
+        },
+        "mirage_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 6.448,
+          "mean_ms": 6.727,
+          "stdev_ms": 0.917,
+          "variance_ms2": 0.8412,
+          "iqr_ms": 0.535,
+          "min_ms": 5.848,
+          "max_ms": 8.661
+        },
+        "execution_time_overhead_pct": -14.21,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1551,
@@ -884,9 +1258,31 @@
         "baseline_size_bytes": 6528,
         "mirage_size_bytes": 6656,
         "binary_size_overhead_pct": 1.96,
-        "baseline_avg_ms": 9.716,
-        "mirage_avg_ms": 9.969,
-        "execution_time_overhead_pct": 2.6,
+        "baseline_avg_ms": 6.7,
+        "mirage_avg_ms": 8.39,
+        "baseline_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 6.7,
+          "mean_ms": 6.911,
+          "stdev_ms": 0.866,
+          "variance_ms2": 0.7499,
+          "iqr_ms": 0.59,
+          "min_ms": 5.896,
+          "max_ms": 8.703
+        },
+        "mirage_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 8.39,
+          "mean_ms": 8.133,
+          "stdev_ms": 1.134,
+          "variance_ms2": 1.2851,
+          "iqr_ms": 1.708,
+          "min_ms": 6.627,
+          "max_ms": 9.649
+        },
+        "execution_time_overhead_pct": 25.22,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1768,
@@ -933,9 +1329,31 @@
         "baseline_size_bytes": 6272,
         "mirage_size_bytes": 6368,
         "binary_size_overhead_pct": 1.53,
-        "baseline_avg_ms": 6.166,
-        "mirage_avg_ms": 6.421,
-        "execution_time_overhead_pct": 4.14,
+        "baseline_avg_ms": 5.269,
+        "mirage_avg_ms": 5.862,
+        "baseline_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 5.269,
+          "mean_ms": 5.313,
+          "stdev_ms": 0.271,
+          "variance_ms2": 0.0733,
+          "iqr_ms": 0.283,
+          "min_ms": 4.974,
+          "max_ms": 5.831
+        },
+        "mirage_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 5.862,
+          "mean_ms": 6.187,
+          "stdev_ms": 0.845,
+          "variance_ms2": 0.7135,
+          "iqr_ms": 1.322,
+          "min_ms": 5.083,
+          "max_ms": 7.451
+        },
+        "execution_time_overhead_pct": 11.25,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1517,
@@ -982,9 +1400,31 @@
         "baseline_size_bytes": 6480,
         "mirage_size_bytes": 6608,
         "binary_size_overhead_pct": 1.98,
-        "baseline_avg_ms": 9.77,
-        "mirage_avg_ms": 24.814,
-        "execution_time_overhead_pct": 153.98,
+        "baseline_avg_ms": 9.328,
+        "mirage_avg_ms": 24.297,
+        "baseline_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 9.328,
+          "mean_ms": 9.313,
+          "stdev_ms": 0.24,
+          "variance_ms2": 0.0574,
+          "iqr_ms": 0.207,
+          "min_ms": 9.096,
+          "max_ms": 9.889
+        },
+        "mirage_timing_stats": {
+          "trials": 9,
+          "warmup_discarded": 2,
+          "median_ms": 24.297,
+          "mean_ms": 25.408,
+          "stdev_ms": 1.777,
+          "variance_ms2": 3.1575,
+          "iqr_ms": 2.925,
+          "min_ms": 23.833,
+          "max_ms": 28.633
+        },
+        "execution_time_overhead_pct": 160.47,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1672,
@@ -1026,13 +1466,13 @@
   "adversarial_evaluation": {
     "evaluation": "MirageCC Adversarial Static-Analysis Baseline vs Transformed",
     "all_behaviours_preserved": true,
-    "methodology_note": "Measures static mnemonic entropy, boolean-to-add MBA expansion, instruction growth, and literal constant visibility. Literal constants remain recoverable because constant blinding is not yet implemented in MirageCC v0.6.",
+    "methodology_note": "Measures static mnemonic entropy, boolean-to-add MBA expansion, instruction growth, and literal constant visibility. Literal constants remain recoverable because constant blinding is not yet implemented in MirageCC v0.7.",
     "samples": [
       {
         "sample": "crc_checksum.c",
         "behaviour_preserved": true,
         "binary_size_overhead_pct": 1.56,
-        "execution_time_overhead_pct": 53.47,
+        "execution_time_overhead_pct": 10.95,
         "baseline_analysis": {
           "mnemonic_entropy": 4.384,
           "total_instructions": 115,
@@ -1056,7 +1496,7 @@
         "sample": "license_verify.c",
         "behaviour_preserved": true,
         "binary_size_overhead_pct": 0.76,
-        "execution_time_overhead_pct": 17.44,
+        "execution_time_overhead_pct": -12.15,
         "baseline_analysis": {
           "mnemonic_entropy": 4.549,
           "total_instructions": 144,
@@ -1080,7 +1520,7 @@
         "sample": "quicksort_bench.c",
         "behaviour_preserved": true,
         "binary_size_overhead_pct": 1.96,
-        "execution_time_overhead_pct": 26.64,
+        "execution_time_overhead_pct": -7.8,
         "baseline_analysis": {
           "mnemonic_entropy": 4.527,
           "total_instructions": 183,
@@ -1104,7 +1544,7 @@
         "sample": "sub_overflow_edge.c",
         "behaviour_preserved": true,
         "binary_size_overhead_pct": 1.53,
-        "execution_time_overhead_pct": 14.0,
+        "execution_time_overhead_pct": 34.4,
         "baseline_analysis": {
           "mnemonic_entropy": 4.33,
           "total_instructions": 131,
@@ -1128,7 +1568,7 @@
         "sample": "xorshift_cipher.c",
         "behaviour_preserved": true,
         "binary_size_overhead_pct": 1.98,
-        "execution_time_overhead_pct": 174.0,
+        "execution_time_overhead_pct": 201.11,
         "baseline_analysis": {
           "mnemonic_entropy": 4.48,
           "total_instructions": 150,
@@ -1151,7 +1591,7 @@
     ]
   },
   "deobfuscation_baseline": {
-    "evaluation": "MirageCC v0.6 Multi-Classifier & De-obfuscation Recovery Evaluation",
+    "evaluation": "MirageCC v0.7 Multi-Classifier & De-obfuscation Recovery Evaluation",
     "corpus_size": 32,
     "all_behaviours_preserved": true,
     "baseline_classifier_accuracy": 0.594,

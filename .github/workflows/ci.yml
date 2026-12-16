@@ -33,8 +33,10 @@ jobs:
           sudo apt-get install -y clang llvm-dev
           pip install cryptography
 
-      - name: Run HalfLifeFS unit tests
-        run: python3 halflife-engine/tests/test_halflife.py
+      - name: Run HalfLifeFS unit & subprocess crash tests
+        run: |
+          python3 halflife-engine/tests/test_halflife.py
+          python3 halflife-engine/tests/test_crash_subprocess.py
 
       - name: Run Control Center API tests
         run: python3 backend/test_api.py

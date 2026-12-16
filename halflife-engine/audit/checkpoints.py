@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+from core.fs_utils import fsync_dir
 
 
 class CheckpointConflictError(RuntimeError):
@@ -58,6 +61,8 @@ class FileCheckpointSink(CheckpointSink):
         with self.path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(checkpoint) + "\n")
             fh.flush()
+            os.fsync(fh.fileno())
+        fsync_dir(self.path.parent)
 
     def fetch_all(self) -> list[dict[str, Any]]:
         if not self.path.exists():

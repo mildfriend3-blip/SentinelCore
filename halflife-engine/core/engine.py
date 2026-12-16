@@ -18,6 +18,7 @@ from cryptography.exceptions import InvalidTag
 
 from audit.checkpoints import CheckpointSink, FileCheckpointSink, RemoteAppendCheckpointSink
 from audit.ledger import AuditLedger
+from core.fs_utils import atomic_write_bytes
 from encryption.crypto import (
     KEY_SIZE_BYTES,
     decrypt_bytes,
@@ -258,7 +259,11 @@ class HalfLifeEngine:
                 secure_zero(dek_buf)
 
             blob_path = self.vault_dir / f"{record_id}.bin"
-            blob_path.write_bytes(blob.ciphertext)
+            atomic_write_bytes(
+                blob_path,
+                blob.ciphertext,
+                crash_after_temp_hook=(os.environ.get("SENTINELCORE_CRASH_HOOK") == "after_blob_temp_write"),
+            )
             ct_hash = sha256_hex(blob.ciphertext)
 
             self.conn.execute(
@@ -550,6 +555,7 @@ class HalfLifeEngine:
             rows = self.conn.execute("SELECT record_id, status, blob_path FROM records").fetchall()
             expected_blobs = {Path(r[2]).name: (r[0], r[1]) for r in rows}
             actual_blobs = {p.name for p in self.vault_dir.glob("*.bin")}
+            temp_files = sorted(p.name for p in self.vault_dir.glob(".*.tmp.*"))
 
             orphaned_blobs = sorted(actual_blobs - set(expected_blobs.keys()))
             missing_active_blobs = [
@@ -559,8 +565,9 @@ class HalfLifeEngine:
             ]
 
             report = {
-                "healthy": (len(orphaned_blobs) == 0 and len(missing_active_blobs) == 0),
+                "healthy": (len(orphaned_blobs) == 0 and len(missing_active_blobs) == 0 and len(temp_files) == 0),
                 "orphaned_blobs": orphaned_blobs,
+                "uncommitted_temp_files": temp_files,
                 "missing_active_blobs": missing_active_blobs,
                 "total_blobs_on_disk": len(actual_blobs),
             }

@@ -1,4 +1,4 @@
-# SentinelCore v0.6 Installation & Hardening Guide
+# SentinelCore v0.7 Installation & Hardening Guide
 
 ## Prerequisites
 - Python 3.10+ with `cryptography` (`pip install -r backend/requirements.txt`)
@@ -25,9 +25,10 @@ Optional hardening flags:
 - `SENTINELCORE_STRICT_CHECKPOINTS=1`: Compensate/roll back SQLite audit commits if remote checkpoint delivery fails.
 - `SENTINELCORE_TLS_TERMINATED=1`: Acknowledge external TLS termination when binding to a non-loopback host behind `deploy/Caddyfile`.
 
-## 3. Run All Tests, Crash-Injection, 100-Pair Fuzzing & 32-Kernel Recovery Evaluation
+## 3. Run All Tests, Subprocess Crash-Injection, 100-Pair Fuzzing & 32-Kernel Recovery
 ```bash
 python3 halflife-engine/tests/test_halflife.py
+python3 halflife-engine/tests/test_crash_subprocess.py
 python3 backend/test_api.py
 python3 mirage-engine/tests/fuzz_equivalence.py
 python3 mirage-engine/tests/test_mirage.py

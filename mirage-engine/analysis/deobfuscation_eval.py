@@ -256,7 +256,7 @@ def evaluate_corpus() -> dict[str, Any]:
     avg_cfg_simplification = round(sum(r["ir_stages"]["cfg_simplification_rate"] for r in records) / max(n, 1), 3)
     nc = summary_models["nearest_centroid"]
     return {
-        "evaluation": "MirageCC v0.6 Multi-Classifier & De-obfuscation Recovery Evaluation",
+        "evaluation": "MirageCC v0.7 Multi-Classifier & De-obfuscation Recovery Evaluation",
         "corpus_size": n,
         "all_behaviours_preserved": all(r["behaviour_preserved"] for r in records),
         "baseline_classifier_accuracy": nc["baseline_accuracy"],

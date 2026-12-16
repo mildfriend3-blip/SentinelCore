@@ -1,4 +1,4 @@
-"""Benchmark harness for MirageCC across optimization levels (-O0, -O2, -O3)."""
+"""Benchmark harness for MirageCC across optimization levels with median & variance stats."""
 
 from __future__ import annotations
 
@@ -31,17 +31,39 @@ def _ensure_plugin() -> Path:
     return PLUGIN_PATH
 
 
-def _measure_runs(binary: Path, runs: int = 7) -> tuple[str, int, float, float | None]:
+def _summarize_timings(samples: list[float], warmup: int) -> dict[str, Any]:
+    ordered = sorted(samples)
+    n = len(ordered)
+    q1 = ordered[n // 4]
+    q3 = ordered[(3 * n) // 4]
+    stdev = statistics.stdev(samples) if n >= 2 else 0.0
+    var = statistics.variance(samples) if n >= 2 else 0.0
+    return {
+        "trials": n,
+        "warmup_discarded": warmup,
+        "median_ms": round(statistics.median(samples), 3),
+        "mean_ms": round(statistics.mean(samples), 3),
+        "stdev_ms": round(stdev, 3),
+        "variance_ms2": round(var, 4),
+        "iqr_ms": round(q3 - q1, 3),
+        "min_ms": round(ordered[0], 3),
+        "max_ms": round(ordered[-1], 3),
+    }
+
+
+def _measure_runs(binary: Path, runs: int = 15, warmup: int = 2) -> tuple[str, int, dict[str, Any], dict[str, Any] | None]:
     outputs: list[str] = []
     codes: list[int] = []
     wall_timings_ms: list[float] = []
     internal_timings_ms: list[float] = []
 
-    for _ in range(runs):
+    for idx in range(runs + warmup):
         t0 = time.perf_counter()
         proc = subprocess.run([str(binary)], capture_output=True, text=True, check=False)
         dt = (time.perf_counter() - t0) * 1000.0
         out = proc.stdout.strip()
+        if idx < warmup:
+            continue
         outputs.append(INTERNAL_MS_RE.sub("internal_ms=*", out))
         codes.append(proc.returncode)
         wall_timings_ms.append(dt)
@@ -49,12 +71,12 @@ def _measure_runs(binary: Path, runs: int = 7) -> tuple[str, int, float, float |
         if m:
             internal_timings_ms.append(float(m.group(1)))
 
-    median_wall = round(statistics.median(wall_timings_ms), 3)
-    median_internal = round(statistics.median(internal_timings_ms), 3) if internal_timings_ms else None
-    return outputs[0], codes[0], median_wall, median_internal
+    wall_stats = _summarize_timings(wall_timings_ms, warmup=warmup)
+    int_stats = _summarize_timings(internal_timings_ms, warmup=warmup) if internal_timings_ms else None
+    return outputs[0], codes[0], wall_stats, int_stats
 
 
-def benchmark_sample(source_path: Path, opt_level: str = "-O2", runs: int = 7) -> dict[str, Any]:
+def benchmark_sample(source_path: Path, opt_level: str = "-O2", runs: int = 15, warmup: int = 2) -> dict[str, Any]:
     plugin = _ensure_plugin()
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
@@ -82,11 +104,13 @@ def benchmark_sample(source_path: Path, opt_level: str = "-O2", runs: int = 7) -
             text=True,
         )
 
-        base_out, base_rc, base_wall_ms, base_int_ms = _measure_runs(base_bin, runs=runs)
-        mir_out, mir_rc, mir_wall_ms, mir_int_ms = _measure_runs(mirage_bin, runs=runs)
+        base_out, base_rc, base_wall, base_int = _measure_runs(base_bin, runs=runs, warmup=warmup)
+        mir_out, mir_rc, mir_wall, mir_int = _measure_runs(mirage_bin, runs=runs, warmup=warmup)
 
-        base_ms = base_int_ms if base_int_ms is not None else base_wall_ms
-        mir_ms = mir_int_ms if mir_int_ms is not None else mir_wall_ms
+        base_stats = base_int if base_int is not None else base_wall
+        mir_stats = mir_int if mir_int is not None else mir_wall
+        base_ms = base_stats["median_ms"]
+        mir_ms = mir_stats["median_ms"]
 
         base_size = base_bin.stat().st_size
         mir_size = mirage_bin.stat().st_size
@@ -105,7 +129,7 @@ def benchmark_sample(source_path: Path, opt_level: str = "-O2", runs: int = 7) -
         return {
             "sample": source_path.name,
             "opt_level": opt_level,
-            "timing_source": "internal_clock_monotonic" if base_int_ms is not None else "wall_median",
+            "timing_source": "internal_clock_monotonic" if base_int is not None else "wall_median",
             "behaviour_preserved": (base_out == mir_out) and (base_rc == mir_rc),
             "baseline_output": base_out,
             "mirage_output": mir_out,
@@ -114,6 +138,8 @@ def benchmark_sample(source_path: Path, opt_level: str = "-O2", runs: int = 7) -
             "binary_size_overhead_pct": size_overhead_pct,
             "baseline_avg_ms": base_ms,
             "mirage_avg_ms": mir_ms,
+            "baseline_timing_stats": base_stats,
+            "mirage_timing_stats": mir_stats,
             "execution_time_overhead_pct": time_overhead_pct,
             "disassembly": {
                 "baseline": base_disasm,
@@ -125,11 +151,11 @@ def benchmark_sample(source_path: Path, opt_level: str = "-O2", runs: int = 7) -
 
 def run_all(opt_levels: tuple[str, ...] = ("-O0", "-O2", "-O3")) -> dict[str, Any]:
     samples = sorted(SAMPLES_DIR.glob("*.c"))
-    primary_results = [benchmark_sample(s, opt_level="-O2") for s in samples]
+    primary_results = [benchmark_sample(s, opt_level="-O2", runs=15, warmup=2) for s in samples]
     matrix_results = []
     for opt in opt_levels:
         for s in samples:
-            matrix_results.append(benchmark_sample(s, opt_level=opt, runs=5))
+            matrix_results.append(benchmark_sample(s, opt_level=opt, runs=9, warmup=2))
 
     return {
         "engine": "MirageCC",

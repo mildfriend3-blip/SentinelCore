@@ -14,7 +14,10 @@ if str(ROOT / "halflife-engine") not in sys.path:
     sys.path.insert(0, str(ROOT / "halflife-engine"))
 if str(ROOT / "mirage-engine" / "benchmarks") not in sys.path:
     sys.path.insert(0, str(ROOT / "mirage-engine" / "benchmarks"))
+if str(ROOT / "mirage-engine" / "analysis") not in sys.path:
+    sys.path.insert(0, str(ROOT / "mirage-engine" / "analysis"))
 
+from adversarial_eval import evaluate_adversarial_resilience
 from core.engine import HalfLifeEngine
 from run_benchmarks import run_all as run_mirage_benchmarks
 
@@ -68,10 +71,12 @@ def run_halflife_benchmarks() -> dict[str, Any]:
 def run_full_suite(write_output: bool = True) -> dict[str, Any]:
     halflife = run_halflife_benchmarks()
     mirage = run_mirage_benchmarks()
+    adversarial = evaluate_adversarial_resilience()
     combined = {
         "generated_at_epoch": time.time(),
         "halflife": halflife,
         "mirage": mirage,
+        "adversarial_evaluation": adversarial,
     }
     if write_output:
         out_path = ROOT / "benchmarks" / "latest_results.json"

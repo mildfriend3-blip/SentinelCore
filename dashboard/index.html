@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SentinelCore v0.2 — Control Center</title>
+  <title>SentinelCore v0.3 — Control Center</title>
   <style>
     :root {
       --bg: #0b101b;
@@ -104,7 +104,7 @@
     <div class="brand">
       <div class="shield">SC</div>
       <div>
-        <div style="font-weight:700;font-size:17px;">SentinelCore Control Center <span class="badge">v0.2</span></div>
+        <div style="font-weight:700;font-size:17px;">SentinelCore Control Center <span class="badge">v0.3</span></div>
         <div style="font-size:12px;color:var(--muted);">HalfLifeFS Cryptographic Retention + MirageCC Compiler Resilience</div>
       </div>
     </div>
@@ -487,10 +487,16 @@
         return;
       }
       document.getElementById("kpiMirage").textContent = data.mirage.all_behaviours_preserved ? "100% PASS" : "FAIL";
+      const advMap = {};
+      for (const a of (data.adversarial_evaluation?.samples || [])) advMap[a.sample] = a;
       el.innerHTML = data.mirage.samples.map(s => {
         const before = s.ir_metrics?.before?.instructions ?? 0;
         const after = s.ir_metrics?.after?.instructions ?? 0;
         const ratio = after ? Math.min(100, Math.round((after / Math.max(before * 2, after)) * 100)) : 50;
+        const adv = advMap[s.sample];
+        const advLine = adv
+          ? `<div style="font-size:12px;color:var(--muted);margin-top:3px;">Adversarial Bool/Add delta: <code>+${adv.boolean_to_add_ratio_delta}</code> | Const recovery: <code>${adv.mirage_analysis.constant_recovery_rate * 100}%</code></div>`
+          : "";
         return `
           <div style="background:var(--panel-2);padding:11px;border-radius:8px;border:1px solid var(--border);">
             <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -506,6 +512,7 @@
               Disasm insns: <code>${s.disassembly?.baseline?.disasm_instructions ?? "?"} &rarr; ${s.disassembly?.mirage?.disasm_instructions ?? "?"}</code> |
               Arith/Logic: <code>${s.disassembly?.baseline?.boolean_arith_instructions ?? "?"} &rarr; ${s.disassembly?.mirage?.boolean_arith_instructions ?? "?"}</code>
             </div>
+            ${advLine}
             <div class="bar-wrap"><div class="bar-fill" style="width:${ratio}%"></div></div>
           </div>`;
       }).join("");

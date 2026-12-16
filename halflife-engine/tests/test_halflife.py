@@ -23,11 +23,16 @@ from retention.policies import RetentionPolicy
 class TestHalfLifeEngine(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        self.engine = HalfLifeEngine(self.tmp.name)
+        self.cp_tmp = tempfile.TemporaryDirectory()
+        self.engine = HalfLifeEngine(
+            self.tmp.name,
+            checkpoint_path=Path(self.cp_tmp.name) / "audit_checkpoints.jsonl",
+        )
 
     def tearDown(self) -> None:
         self.engine.close()
         self.tmp.cleanup()
+        self.cp_tmp.cleanup()
 
     def test_encrypt_decrypt_roundtrip_and_aad_tamper(self) -> None:
         key = generate_key()
@@ -153,6 +158,47 @@ class TestHalfLifeEngine(unittest.TestCase):
         self.assertFalse(recovery["healthy"])
         self.assertIn("rec_orphan999.bin", recovery["orphaned_blobs"])
         self.assertIn(rec["record_id"], recovery["missing_active_blobs"])
+
+    def test_checkpoint_completeness_required(self) -> None:
+        self.engine.create_record("cp-1", b"one")
+        self.engine.create_record("cp-2", b"two")
+        self.assertTrue(self.engine.audit.verify_chain()["valid"])
+
+        # Truncate checkpoint file to drop latest seq -> must fail completeness check
+        lines = self.engine.checkpoint_path.read_text(encoding="utf-8").splitlines()
+        self.engine.checkpoint_path.write_text(lines[0] + "\n", encoding="utf-8")
+        res_truncated = self.engine.audit.verify_chain()
+        self.assertFalse(res_truncated["valid"])
+        self.assertIn("incomplete checkpoint coverage", res_truncated["reason"])
+
+        # Delete checkpoint file altogether -> must fail
+        self.engine.checkpoint_path.unlink()
+        res_missing = self.engine.audit.verify_chain()
+        self.assertFalse(res_missing["valid"])
+        self.assertIn("missing", res_missing["reason"])
+
+    def test_concurrent_reads_writes_and_erasure(self) -> None:
+        import concurrent.futures
+
+        errors: list[Exception] = []
+
+        def worker(idx: int) -> None:
+            try:
+                rec = self.engine.create_record(f"conc-{idx}", f"payload-{idx}".encode(), org_id=f"org-{idx % 2}")
+                pt = self.engine.read_record(rec["record_id"])
+                assert pt == f"payload-{idx}".encode()
+                ver = self.engine.destroy_record_key(rec["record_id"])
+                assert ver["verified"]
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(worker, range(18)))
+
+        self.assertEqual(errors, [])
+        chain = self.engine.audit.verify_chain()
+        self.assertTrue(chain["valid"])
+        self.assertEqual(chain["checked_events"], 18 * 4)
 
 
 if __name__ == "__main__":

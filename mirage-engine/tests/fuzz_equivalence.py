@@ -53,7 +53,7 @@ class TestMirageFuzzEquivalence(unittest.TestCase):
         if not PLUGIN_PATH.exists():
             subprocess.run(["make"], cwd=MIRAGE_DIR, check=True)
 
-        seeds = [101, 202, 303, 404, 505]
+        seeds = list(range(101, 126))  # 25 randomized programs x 4 optimization levels = 100 pairs
         opt_levels = ["-O0", "-O1", "-O2", "-O3"]
 
         with tempfile.TemporaryDirectory() as tmp:

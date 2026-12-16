@@ -1,4 +1,4 @@
-# SentinelCore Installation & Hardening Guide
+# SentinelCore v0.3 Installation & Hardening Guide
 
 ## Prerequisites
 - Python 3.10+ with `cryptography` (`pip install -r backend/requirements.txt`)
@@ -12,39 +12,37 @@ make
 cd ..
 ```
 
-## 2. Configure Security Environment Variables (Recommended)
+## 2. Generate & Persist Keys Once (Do Not Regenerate Across Restarts)
+Generating a fresh `SENTINELCORE_MASTER_KEY` on every shell session would make previously stored records un-decryptable. Use the idempotent key initializer to generate and persist keys once outside `data/` (`~/.config/sentinelcore/sentinelcore.env`, mode `0600`):
+
 ```bash
-# 32-byte hex or base64 master key stored outside the SQLite data directory
-export SENTINELCORE_MASTER_KEY="$(python3 -c 'import os; print(os.urandom(32).hex())')"
-
-# Separate 32-byte key for HMAC-SHA256 audit log checkpoints
-export SENTINELCORE_AUDIT_KEY="$(python3 -c 'import os; print(os.urandom(32).hex())')"
-
-# Bootstrap admin API token
-export SENTINELCORE_ADMIN_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
-
-# Restrict CORS origins
-export SENTINELCORE_CORS_ORIGINS="http://127.0.0.1:8080,http://localhost:8080"
+python3 scripts/init_keys.py
+set -a && source ~/.config/sentinelcore/sentinelcore.env && set +a
 ```
 
-## 3. Run Tests & Reproducible Demo
+This persists:
+- `SENTINELCORE_MASTER_KEY` (KEK)
+- `SENTINELCORE_AUDIT_KEY` (HMAC-SHA256 audit checkpoint key)
+- `SENTINELCORE_ADMIN_TOKEN` (admin API Bearer token)
+- `SENTINELCORE_CHECKPOINT_PATH` (independent checkpoint log outside `data/`)
+- `SENTINELCORE_CORS_ORIGINS` (strict origin allowlist)
+
+## 3. Run All Tests, 100-Pair Fuzzing & Adversarial Evaluation
 ```bash
 python3 halflife-engine/tests/test_halflife.py
 python3 backend/test_api.py
 python3 mirage-engine/tests/fuzz_equivalence.py
 python3 mirage-engine/tests/test_mirage.py
+python3 mirage-engine/analysis/adversarial_eval.py
 python3 scripts/demo_v02.py
 ```
 
 ## 4. Launch the Control Center
 ```bash
+# Always reload the persisted environment file first
+set -a && source ~/.config/sentinelcore/sentinelcore.env && set +a
 python3 backend/server.py
-# Open http://127.0.0.1:8080 and authenticate with SENTINELCORE_ADMIN_TOKEN
 ```
 
-## 5. Optional Linux FUSE Mount
-On a Linux host with `/dev/fuse` and `pip install fusepy`:
-```python
-from core.fuse_adapter import mount_halflife_fuse
-mount_halflife_fuse("./data", "/mnt/halflife")
-```
+## 5. Production TLS Reverse Proxy
+The Python HTTP server does not terminate TLS itself. Before any remote deployment, run it behind a TLS reverse proxy (example config in `deploy/Caddyfile` with HSTS and security headers) and keep port `8080` bound to `127.0.0.1` or an internal Docker network.

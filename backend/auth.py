@@ -6,6 +6,7 @@ import hashlib
 import os
 import secrets
 import sqlite3
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -68,24 +69,26 @@ def hash_token(token: str) -> str:
 
 
 class AuthStore:
-    """SQLite-backed API token and user/organization RBAC registry."""
+    """Thread-safe SQLite-backed API token and user/organization RBAC registry."""
 
-    def __init__(self, conn: sqlite3.Connection) -> None:
+    def __init__(self, conn: sqlite3.Connection, lock: threading.RLock | None = None) -> None:
         self.conn = conn
-        self.conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS users (
-                username TEXT PRIMARY KEY,
-                org_id TEXT NOT NULL,
-                role TEXT NOT NULL,
-                token_hash TEXT UNIQUE NOT NULL,
-                created_at REAL NOT NULL,
-                active INTEGER NOT NULL DEFAULT 1
+        self._lock = lock or threading.RLock()
+        with self._lock:
+            self.conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS users (
+                    username TEXT PRIMARY KEY,
+                    org_id TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    token_hash TEXT UNIQUE NOT NULL,
+                    created_at REAL NOT NULL,
+                    active INTEGER NOT NULL DEFAULT 1
+                )
+                """
             )
-            """
-        )
-        self.conn.commit()
-        self.bootstrap_admin_token: str | None = self._ensure_admin()
+            self.conn.commit()
+            self.bootstrap_admin_token: str | None = self._ensure_admin()
 
     def _ensure_admin(self) -> str | None:
         env_token = os.environ.get("SENTINELCORE_ADMIN_TOKEN")
@@ -112,10 +115,11 @@ class AuthStore:
     def authenticate(self, raw_token: str | None) -> Principal | None:
         if not raw_token:
             return None
-        row = self.conn.execute(
-            "SELECT username, org_id, role, active FROM users WHERE token_hash = ?",
-            (hash_token(raw_token),),
-        ).fetchone()
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT username, org_id, role, active FROM users WHERE token_hash = ?",
+                (hash_token(raw_token),),
+            ).fetchone()
         if not row or not row[3]:
             return None
         return Principal(username=row[0], org_id=row[1], role=row[2])
@@ -126,14 +130,15 @@ class AuthStore:
         if not username or not username.replace("-", "").replace("_", "").isalnum():
             raise ValueError("Username must be alphanumeric (- and _ allowed)")
         token = secrets.token_urlsafe(24)
-        self.conn.execute(
-            """
-            INSERT OR REPLACE INTO users (username, org_id, role, token_hash, created_at, active)
-            VALUES (?, ?, ?, ?, ?, 1)
-            """,
-            (username, org_id, role, hash_token(token), time.time()),
-        )
-        self.conn.commit()
+        with self._lock:
+            self.conn.execute(
+                """
+                INSERT OR REPLACE INTO users (username, org_id, role, token_hash, created_at, active)
+                VALUES (?, ?, ?, ?, ?, 1)
+                """,
+                (username, org_id, role, hash_token(token), time.time()),
+            )
+            self.conn.commit()
         return {
             "username": username,
             "org_id": org_id,
@@ -142,9 +147,10 @@ class AuthStore:
         }
 
     def list_users(self) -> list[dict[str, Any]]:
-        rows = self.conn.execute(
-            "SELECT username, org_id, role, created_at, active FROM users ORDER BY created_at ASC"
-        ).fetchall()
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT username, org_id, role, created_at, active FROM users ORDER BY created_at ASC"
+            ).fetchall()
         return [
             {
                 "username": r[0],

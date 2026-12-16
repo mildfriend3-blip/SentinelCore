@@ -1,5 +1,5 @@
 {
-  "generated_at_epoch": 1797420570.3311684,
+  "generated_at_epoch": 1797421246.8274226,
   "halflife": {
     "engine": "HalfLifeFS",
     "audit_chain_valid": true,
@@ -9,27 +9,27 @@
         "plaintext_bytes": 256,
         "ciphertext_bytes": 272,
         "storage_overhead_bytes": 16,
-        "encrypt_ms": 47.722,
-        "decrypt_ms": 17.84,
-        "erase_and_verify_ms": 52.389,
+        "encrypt_ms": 9.908,
+        "decrypt_ms": 2.819,
+        "erase_and_verify_ms": 4.495,
         "deletion_verified": true
       },
       {
         "plaintext_bytes": 4096,
         "ciphertext_bytes": 4112,
         "storage_overhead_bytes": 16,
-        "encrypt_ms": 47.424,
-        "decrypt_ms": 30.596,
-        "erase_and_verify_ms": 60.776,
+        "encrypt_ms": 1.9,
+        "decrypt_ms": 1.117,
+        "erase_and_verify_ms": 2.384,
         "deletion_verified": true
       },
       {
         "plaintext_bytes": 65536,
         "ciphertext_bytes": 65552,
         "storage_overhead_bytes": 16,
-        "encrypt_ms": 53.056,
-        "decrypt_ms": 24.578,
-        "erase_and_verify_ms": 93.267,
+        "encrypt_ms": 2.421,
+        "decrypt_ms": 1.648,
+        "erase_and_verify_ms": 3.055,
         "deletion_verified": true
       }
     ]
@@ -49,9 +49,9 @@
         "baseline_size_bytes": 6136,
         "mirage_size_bytes": 6232,
         "binary_size_overhead_pct": 1.56,
-        "baseline_avg_ms": 15.333,
-        "mirage_avg_ms": 16.177,
-        "execution_time_overhead_pct": 5.5,
+        "baseline_avg_ms": 20.901,
+        "mirage_avg_ms": 22.845,
+        "execution_time_overhead_pct": 9.3,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1421,
@@ -98,9 +98,9 @@
         "baseline_size_bytes": 6296,
         "mirage_size_bytes": 6344,
         "binary_size_overhead_pct": 0.76,
-        "baseline_avg_ms": 21.074,
-        "mirage_avg_ms": 15.994,
-        "execution_time_overhead_pct": -24.11,
+        "baseline_avg_ms": 16.415,
+        "mirage_avg_ms": 18.007,
+        "execution_time_overhead_pct": 9.7,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1551,
@@ -147,9 +147,9 @@
         "baseline_size_bytes": 6528,
         "mirage_size_bytes": 6656,
         "binary_size_overhead_pct": 1.96,
-        "baseline_avg_ms": 10.518,
-        "mirage_avg_ms": 10.976,
-        "execution_time_overhead_pct": 4.35,
+        "baseline_avg_ms": 18.717,
+        "mirage_avg_ms": 18.119,
+        "execution_time_overhead_pct": -3.19,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1768,
@@ -196,9 +196,9 @@
         "baseline_size_bytes": 6272,
         "mirage_size_bytes": 6368,
         "binary_size_overhead_pct": 1.53,
-        "baseline_avg_ms": 7.258,
-        "mirage_avg_ms": 8.186,
-        "execution_time_overhead_pct": 12.79,
+        "baseline_avg_ms": 17.778,
+        "mirage_avg_ms": 17.197,
+        "execution_time_overhead_pct": -3.27,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1517,
@@ -245,9 +245,9 @@
         "baseline_size_bytes": 6480,
         "mirage_size_bytes": 6608,
         "binary_size_overhead_pct": 1.98,
-        "baseline_avg_ms": 9.923,
-        "mirage_avg_ms": 25.997,
-        "execution_time_overhead_pct": 161.99,
+        "baseline_avg_ms": 9.168,
+        "mirage_avg_ms": 27.761,
+        "execution_time_overhead_pct": 202.8,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1672,
@@ -296,9 +296,9 @@
         "baseline_size_bytes": 6344,
         "mirage_size_bytes": 6536,
         "binary_size_overhead_pct": 3.03,
-        "baseline_avg_ms": 11.187,
-        "mirage_avg_ms": 11.688,
-        "execution_time_overhead_pct": 4.48,
+        "baseline_avg_ms": 24.443,
+        "mirage_avg_ms": 26.569,
+        "execution_time_overhead_pct": 8.7,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1601,
@@ -345,9 +345,9 @@
         "baseline_size_bytes": 6416,
         "mirage_size_bytes": 6592,
         "binary_size_overhead_pct": 2.74,
-        "baseline_avg_ms": 6.77,
-        "mirage_avg_ms": 10.547,
-        "execution_time_overhead_pct": 55.79,
+        "baseline_avg_ms": 18.231,
+        "mirage_avg_ms": 19.598,
+        "execution_time_overhead_pct": 7.5,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1655,
@@ -394,9 +394,9 @@
         "baseline_size_bytes": 6928,
         "mirage_size_bytes": 7168,
         "binary_size_overhead_pct": 3.46,
-        "baseline_avg_ms": 10.409,
-        "mirage_avg_ms": 6.79,
-        "execution_time_overhead_pct": -34.77,
+        "baseline_avg_ms": 17.295,
+        "mirage_avg_ms": 6.042,
+        "execution_time_overhead_pct": -65.07,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 2148,
@@ -443,9 +443,9 @@
         "baseline_size_bytes": 6528,
         "mirage_size_bytes": 6672,
         "binary_size_overhead_pct": 2.21,
-        "baseline_avg_ms": 6.984,
-        "mirage_avg_ms": 9.718,
-        "execution_time_overhead_pct": 39.15,
+        "baseline_avg_ms": 17.652,
+        "mirage_avg_ms": 17.912,
+        "execution_time_overhead_pct": 1.47,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1714,
@@ -492,9 +492,9 @@
         "baseline_size_bytes": 6592,
         "mirage_size_bytes": 6784,
         "binary_size_overhead_pct": 2.91,
-        "baseline_avg_ms": 46.913,
-        "mirage_avg_ms": 71.927,
-        "execution_time_overhead_pct": 53.32,
+        "baseline_avg_ms": 46.466,
+        "mirage_avg_ms": 69.772,
+        "execution_time_overhead_pct": 50.16,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1784,
@@ -541,9 +541,9 @@
         "baseline_size_bytes": 6136,
         "mirage_size_bytes": 6232,
         "binary_size_overhead_pct": 1.56,
-        "baseline_avg_ms": 10.573,
-        "mirage_avg_ms": 10.929,
-        "execution_time_overhead_pct": 3.37,
+        "baseline_avg_ms": 8.028,
+        "mirage_avg_ms": 8.344,
+        "execution_time_overhead_pct": 3.94,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1421,
@@ -590,9 +590,9 @@
         "baseline_size_bytes": 6296,
         "mirage_size_bytes": 6344,
         "binary_size_overhead_pct": 0.76,
-        "baseline_avg_ms": 7.355,
-        "mirage_avg_ms": 10.866,
-        "execution_time_overhead_pct": 47.74,
+        "baseline_avg_ms": 17.674,
+        "mirage_avg_ms": 18.275,
+        "execution_time_overhead_pct": 3.4,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1551,
@@ -639,9 +639,9 @@
         "baseline_size_bytes": 6528,
         "mirage_size_bytes": 6656,
         "binary_size_overhead_pct": 1.96,
-        "baseline_avg_ms": 27.477,
-        "mirage_avg_ms": 24.53,
-        "execution_time_overhead_pct": -10.73,
+        "baseline_avg_ms": 18.611,
+        "mirage_avg_ms": 18.613,
+        "execution_time_overhead_pct": 0.01,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1768,
@@ -688,9 +688,9 @@
         "baseline_size_bytes": 6272,
         "mirage_size_bytes": 6368,
         "binary_size_overhead_pct": 1.53,
-        "baseline_avg_ms": 6.86,
-        "mirage_avg_ms": 6.571,
-        "execution_time_overhead_pct": -4.21,
+        "baseline_avg_ms": 7.02,
+        "mirage_avg_ms": 6.95,
+        "execution_time_overhead_pct": -1.0,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1517,
@@ -737,9 +737,9 @@
         "baseline_size_bytes": 6480,
         "mirage_size_bytes": 6608,
         "binary_size_overhead_pct": 1.98,
-        "baseline_avg_ms": 12.224,
-        "mirage_avg_ms": 41.941,
-        "execution_time_overhead_pct": 243.1,
+        "baseline_avg_ms": 16.546,
+        "mirage_avg_ms": 26.326,
+        "execution_time_overhead_pct": 59.11,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1672,
@@ -786,9 +786,9 @@
         "baseline_size_bytes": 6136,
         "mirage_size_bytes": 6232,
         "binary_size_overhead_pct": 1.56,
-        "baseline_avg_ms": 6.149,
-        "mirage_avg_ms": 11.236,
-        "execution_time_overhead_pct": 82.73,
+        "baseline_avg_ms": 20.388,
+        "mirage_avg_ms": 9.047,
+        "execution_time_overhead_pct": -55.63,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1421,
@@ -835,9 +835,9 @@
         "baseline_size_bytes": 6296,
         "mirage_size_bytes": 6344,
         "binary_size_overhead_pct": 0.76,
-        "baseline_avg_ms": 10.383,
-        "mirage_avg_ms": 13.635,
-        "execution_time_overhead_pct": 31.32,
+        "baseline_avg_ms": 17.645,
+        "mirage_avg_ms": 19.209,
+        "execution_time_overhead_pct": 8.86,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1551,
@@ -884,9 +884,9 @@
         "baseline_size_bytes": 6528,
         "mirage_size_bytes": 6656,
         "binary_size_overhead_pct": 1.96,
-        "baseline_avg_ms": 9.467,
-        "mirage_avg_ms": 10.476,
-        "execution_time_overhead_pct": 10.66,
+        "baseline_avg_ms": 16.819,
+        "mirage_avg_ms": 19.042,
+        "execution_time_overhead_pct": 13.22,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1768,
@@ -933,9 +933,9 @@
         "baseline_size_bytes": 6272,
         "mirage_size_bytes": 6368,
         "binary_size_overhead_pct": 1.53,
-        "baseline_avg_ms": 12.835,
-        "mirage_avg_ms": 7.886,
-        "execution_time_overhead_pct": -38.56,
+        "baseline_avg_ms": 16.626,
+        "mirage_avg_ms": 18.218,
+        "execution_time_overhead_pct": 9.58,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1517,
@@ -982,9 +982,9 @@
         "baseline_size_bytes": 6480,
         "mirage_size_bytes": 6608,
         "binary_size_overhead_pct": 1.98,
-        "baseline_avg_ms": 9.943,
-        "mirage_avg_ms": 25.23,
-        "execution_time_overhead_pct": 153.75,
+        "baseline_avg_ms": 9.154,
+        "mirage_avg_ms": 24.021,
+        "execution_time_overhead_pct": 162.41,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1672,
@@ -1020,6 +1020,133 @@
             "opaque_predicates": 2
           }
         }
+      }
+    ]
+  },
+  "adversarial_evaluation": {
+    "evaluation": "MirageCC Adversarial Static-Analysis Baseline vs Transformed",
+    "all_behaviours_preserved": true,
+    "methodology_note": "Measures static mnemonic entropy, boolean-to-add MBA expansion, instruction growth, and literal constant visibility. Literal constants remain recoverable because constant blinding is not yet implemented in MirageCC v0.3.",
+    "samples": [
+      {
+        "sample": "crc_checksum.c",
+        "behaviour_preserved": true,
+        "binary_size_overhead_pct": 1.56,
+        "execution_time_overhead_pct": -6.39,
+        "baseline_analysis": {
+          "mnemonic_entropy": 4.384,
+          "total_instructions": 115,
+          "mba_boolean_to_add_ratio": 0.333,
+          "magic_constants_total": 1,
+          "magic_constants_recovered": 0,
+          "constant_recovery_rate": 0.0
+        },
+        "mirage_analysis": {
+          "mnemonic_entropy": 4.62,
+          "total_instructions": 140,
+          "mba_boolean_to_add_ratio": 1.067,
+          "magic_constants_total": 1,
+          "magic_constants_recovered": 0,
+          "constant_recovery_rate": 0.0
+        },
+        "boolean_to_add_ratio_delta": 0.734,
+        "instruction_expansion_pct": 21.74
+      },
+      {
+        "sample": "license_verify.c",
+        "behaviour_preserved": true,
+        "binary_size_overhead_pct": 0.76,
+        "execution_time_overhead_pct": -59.9,
+        "baseline_analysis": {
+          "mnemonic_entropy": 4.549,
+          "total_instructions": 144,
+          "mba_boolean_to_add_ratio": 0.381,
+          "magic_constants_total": 2,
+          "magic_constants_recovered": 0,
+          "constant_recovery_rate": 0.0
+        },
+        "mirage_analysis": {
+          "mnemonic_entropy": 4.556,
+          "total_instructions": 153,
+          "mba_boolean_to_add_ratio": 0.417,
+          "magic_constants_total": 2,
+          "magic_constants_recovered": 0,
+          "constant_recovery_rate": 0.0
+        },
+        "boolean_to_add_ratio_delta": 0.036,
+        "instruction_expansion_pct": 6.25
+      },
+      {
+        "sample": "quicksort_bench.c",
+        "behaviour_preserved": true,
+        "binary_size_overhead_pct": 1.96,
+        "execution_time_overhead_pct": 108.98,
+        "baseline_analysis": {
+          "mnemonic_entropy": 4.527,
+          "total_instructions": 183,
+          "mba_boolean_to_add_ratio": 0.053,
+          "magic_constants_total": 1,
+          "magic_constants_recovered": 0,
+          "constant_recovery_rate": 0.0
+        },
+        "mirage_analysis": {
+          "mnemonic_entropy": 4.617,
+          "total_instructions": 215,
+          "mba_boolean_to_add_ratio": 0.571,
+          "magic_constants_total": 1,
+          "magic_constants_recovered": 0,
+          "constant_recovery_rate": 0.0
+        },
+        "boolean_to_add_ratio_delta": 0.518,
+        "instruction_expansion_pct": 17.49
+      },
+      {
+        "sample": "sub_overflow_edge.c",
+        "behaviour_preserved": true,
+        "binary_size_overhead_pct": 1.53,
+        "execution_time_overhead_pct": -38.65,
+        "baseline_analysis": {
+          "mnemonic_entropy": 4.33,
+          "total_instructions": 131,
+          "mba_boolean_to_add_ratio": 0.5,
+          "magic_constants_total": 2,
+          "magic_constants_recovered": 1,
+          "constant_recovery_rate": 0.5
+        },
+        "mirage_analysis": {
+          "mnemonic_entropy": 4.434,
+          "total_instructions": 153,
+          "mba_boolean_to_add_ratio": 0.923,
+          "magic_constants_total": 2,
+          "magic_constants_recovered": 1,
+          "constant_recovery_rate": 0.5
+        },
+        "boolean_to_add_ratio_delta": 0.423,
+        "instruction_expansion_pct": 16.79
+      },
+      {
+        "sample": "xorshift_cipher.c",
+        "behaviour_preserved": true,
+        "binary_size_overhead_pct": 1.98,
+        "execution_time_overhead_pct": 45.21,
+        "baseline_analysis": {
+          "mnemonic_entropy": 4.48,
+          "total_instructions": 150,
+          "mba_boolean_to_add_ratio": 0.357,
+          "magic_constants_total": 3,
+          "magic_constants_recovered": 0,
+          "constant_recovery_rate": 0.0
+        },
+        "mirage_analysis": {
+          "mnemonic_entropy": 4.664,
+          "total_instructions": 181,
+          "mba_boolean_to_add_ratio": 1.067,
+          "magic_constants_total": 3,
+          "magic_constants_recovered": 0,
+          "constant_recovery_rate": 0.0
+        },
+        "boolean_to_add_ratio_delta": 0.71,
+        "instruction_expansion_pct": 20.67
       }
     ]
   }

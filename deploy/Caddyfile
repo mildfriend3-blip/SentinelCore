@@ -1,0 +1,10 @@
+# Reverse-proxy TLS configuration for SentinelCore Control Center
+# Replace sentinelcore.example.com with your domain before deploying remotely.
+sentinelcore.example.com {
+    reverse_proxy sentinelcore:8080
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+    }
+}

@@ -12,10 +12,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TMP_DATA = tempfile.TemporaryDirectory()
+TMP_CP = tempfile.TemporaryDirectory()
 os.environ["SENTINELCORE_DATA_DIR"] = TMP_DATA.name
+os.environ["SENTINELCORE_CHECKPOINT_PATH"] = str(Path(TMP_CP.name) / "audit_checkpoints.jsonl")
 os.environ["SENTINELCORE_QUIET"] = "1"
 os.environ["SENTINELCORE_ADMIN_TOKEN"] = "test-admin-token-v02"
 os.environ["SENTINELCORE_CORS_ORIGINS"] = "http://127.0.0.1:8080"
+os.environ["SENTINELCORE_MAX_BODY_BYTES"] = "4096"
 
 if str(ROOT / "backend") not in sys.path:
     sys.path.insert(0, str(ROOT / "backend"))
@@ -38,6 +41,7 @@ class TestControlCenterAPI(unittest.TestCase):
         cls.httpd.server_close()
         ENGINE.close()
         TMP_DATA.cleanup()
+        TMP_CP.cleanup()
 
     def _req(
         self,
@@ -147,6 +151,59 @@ class TestControlCenterAPI(unittest.TestCase):
         code, csv_body, _ = self._req("/api/report?format=csv", token=admin_tok, parse_json=False)
         self.assertEqual(code, 200)
         self.assertIn(rid, csv_body)
+
+        # 9. Cross-organization audit & expiry isolation (P0 regression tests)
+        code, g_aud_res, _ = self._req(
+            "/api/users",
+            method="POST",
+            token=admin_tok,
+            body={"username": "globex_aud", "org_id": "globex", "role": "auditor"},
+        )
+        self.assertEqual(code, 201)
+        globex_aud_tok = g_aud_res["user"]["token"]
+
+        code, g_op_res, _ = self._req(
+            "/api/users",
+            method="POST",
+            token=admin_tok,
+            body={"username": "globex_op", "org_id": "globex", "role": "operator"},
+        )
+        self.assertEqual(code, 201)
+        globex_op_tok = g_op_res["user"]["token"]
+
+        # Create an immediately-expired record in acme
+        code, acme_exp, _ = self._req(
+            "/api/records",
+            method="POST",
+            token=alice_tok,
+            body={"label": "acme-due", "content": "secret", "policy_id": "ephemeral-10s", "ttl_override": 0},
+        )
+        self.assertEqual(code, 201)
+        acme_due_id = acme_exp["record"]["record_id"]
+
+        # globex auditor calling /api/audit must NOT see acme events
+        code, g_audit, _ = self._req("/api/audit", token=globex_aud_tok)
+        self.assertEqual(code, 200)
+        self.assertEqual(g_audit["org_id"], "globex")
+        self.assertFalse(any(e["org_id"] == "acme" for e in g_audit["events"]))
+
+        # globex operator calling /api/expire must NOT expire acme's due record
+        code, g_expire, _ = self._req("/api/expire", method="POST", token=globex_op_tok, body={})
+        self.assertEqual(code, 200)
+        self.assertEqual(g_expire["count"], 0)
+        code, still_active, _ = self._req("/api/records", token=alice_tok)
+        acme_map = {r["record_id"]: r for r in still_active["records"]}
+        self.assertEqual(acme_map[acme_due_id]["status"], "ACTIVE")
+
+        # 10. Request body size limit (P2)
+        code, large_err, _ = self._req(
+            "/api/records",
+            method="POST",
+            token=alice_tok,
+            body={"label": "too-big", "content": "A" * 5000},
+        )
+        self.assertEqual(code, 413)
+        self.assertEqual(large_err["code"], "PAYLOAD_TOO_LARGE")
 
 
 if __name__ == "__main__":

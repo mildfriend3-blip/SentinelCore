@@ -26,8 +26,13 @@ from run_suite import run_full_suite
 
 DASHBOARD_DIR = ROOT / "dashboard"
 DATA_DIR = Path(os.environ.get("SENTINELCORE_DATA_DIR", str(ROOT / "data")))
+MAX_BODY_BYTES = int(os.environ.get("SENTINELCORE_MAX_BODY_BYTES", str(1024 * 1024)))
 ENGINE = HalfLifeEngine(DATA_DIR)
-AUTH = AuthStore(ENGINE.conn)
+AUTH = AuthStore(ENGINE.conn, lock=ENGINE._lock)
+
+
+class PayloadTooLargeError(ValueError):
+    """Raised when an HTTP request body exceeds MAX_BODY_BYTES."""
 
 MIME_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -73,7 +78,11 @@ class SentinelHandler(BaseHTTPRequestHandler):
 
     def _read_json_body(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length", "0"))
-        if length <= 0:
+        if length < 0:
+            raise ValueError("Invalid Content-Length")
+        if length > MAX_BODY_BYTES:
+            raise PayloadTooLargeError(f"Request body exceeds limit ({MAX_BODY_BYTES} bytes)")
+        if length == 0:
             return {}
         raw = self.rfile.read(length)
         return json.loads(raw.decode("utf-8"))
@@ -155,9 +164,11 @@ class SentinelHandler(BaseHTTPRequestHandler):
             elif path == "/api/audit":
                 if not self._require_perm(principal, "audit:read"):
                     return
+                org_filter = None if principal.role == "admin" else principal.org_id
                 self._send_json(
                     {
-                        "events": ENGINE.audit.list_events(limit=50),
+                        "org_id": org_filter or "all",
+                        "events": ENGINE.audit.list_events(limit=50, org_id=org_filter),
                         "chain": ENGINE.audit.verify_chain(),
                     }
                 )
@@ -182,8 +193,10 @@ class SentinelHandler(BaseHTTPRequestHandler):
                 self._send_json({"users": AUTH.list_users()})
             else:
                 self._send_json({"error": "Unknown API endpoint"}, status=404)
-        except Exception as exc:  # noqa: BLE001
-            self._send_json({"error": str(exc)}, status=500)
+        except ValueError as exc:
+            self._send_json({"error": str(exc)}, status=400)
+        except Exception:  # noqa: BLE001
+            self._send_json({"error": "Internal server error"}, status=500)
 
     def do_POST(self) -> None:  # noqa: N802
         path = urllib.parse.urlparse(self.path).path
@@ -240,8 +253,9 @@ class SentinelHandler(BaseHTTPRequestHandler):
             if path == "/api/expire":
                 if not self._require_perm(principal, "records:expire"):
                     return
-                erased = ENGINE.expire_due_records(actor=actor)
-                self._send_json({"erased": erased, "count": len(erased)})
+                org_filter = None if principal.role == "admin" else principal.org_id
+                erased = ENGINE.expire_due_records(actor=actor, org_id=org_filter)
+                self._send_json({"erased": erased, "count": len(erased), "org_id": org_filter or "all"})
                 return
 
             if path == "/api/recovery":
@@ -300,14 +314,18 @@ class SentinelHandler(BaseHTTPRequestHandler):
                     return
 
             self._send_json({"error": "Unknown API endpoint"}, status=404)
+        except PayloadTooLargeError as exc:
+            self._send_json({"error": str(exc), "code": "PAYLOAD_TOO_LARGE"}, status=413)
         except RecordExpiredError as exc:
             self._send_json({"error": str(exc), "code": "RECORD_EXPIRED"}, status=410)
         except LegalHoldActiveError as exc:
             self._send_json({"error": str(exc), "code": "LEGAL_HOLD_ACTIVE"}, status=409)
-        except KeyError as exc:
-            self._send_json({"error": str(exc)}, status=404)
-        except Exception as exc:  # noqa: BLE001
+        except KeyError:
+            self._send_json({"error": "Resource not found"}, status=404)
+        except (ValueError, json.JSONDecodeError) as exc:
             self._send_json({"error": str(exc)}, status=400)
+        except Exception:  # noqa: BLE001
+            self._send_json({"error": "Internal server error"}, status=500)
 
 
 def main() -> None:

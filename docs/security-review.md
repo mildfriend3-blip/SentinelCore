@@ -1,4 +1,4 @@
-# SentinelCore v1.0 Security Review: Authentication, Key Custody & Deployment
+# SentinelCore v1.1 Security Review: Authentication, Key Custody & Deployment
 
 This document reviews SentinelCore's security boundaries across authentication, cryptographic key custody, audit checkpoint durability, and deployment topology, distinguishing **verified controls** from **known operational gaps**.
 
@@ -50,4 +50,5 @@ This document reviews SentinelCore's security boundaries across authentication, 
 
 - **No Built-In TLS:** `backend/server.py` serves plain HTTP on `127.0.0.1:8080` by default and **refuses** non-loopback binds unless `SENTINELCORE_TLS_TERMINATED=1` acknowledges an external TLS reverse proxy.
 - **Reverse Proxy Template:** `deploy/Caddyfile` configures HTTPS termination, `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, and `X-Frame-Options: DENY`.
-- **MirageCC Positioning:** SentinelCore is positioned accurately as a **cryptographic data-retention engine + experimental LLVM code-transformation research platform**, **not** an unbreakable anti-reverse-engineering product.
+- **MirageCC Positioning:** SentinelCore is positioned accurately as a **cryptographic data-retention and tamper-evident audit platform paired with an experimental LLVM-based code-transformation research engine**, **not** an unbreakable anti-reverse-engineering product.
+- **External Review Gaps Remaining:** Production adoption still requires an external KMS/HSM (beyond env/file KEKs), managed WORM/Object-Lock storage, external TLS reverse proxy termination, independent third-party security review of key custody & tenant isolation, and multi-region failover.

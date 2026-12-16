@@ -1,4 +1,4 @@
-# SentinelCore v1.0 Architecture
+# SentinelCore v1.1 Architecture
 
 SentinelCore pairs a cryptographic data-retention engine with an experimental LLVM code-transformation research platform behind a multi-tenant, RBAC-authenticated control plane:
 
@@ -27,9 +27,9 @@ SentinelCore pairs a cryptographic data-retention engine with an experimental LL
 
 ## 2. MirageCC (`mirage-engine/`)
 - **LLVM Pass Plugin (`libMirageCC.so`)**: Hooks into `PassBuilder::registerPipelineParsingCallback` (`mirage-cc`) and `registerOptimizerLastEPCallback`.
-- **Transformations**: Mixed Boolean-Arithmetic identities (`add`, `sub`, `xor`), volatile-backed decoy CFG diamonds (`((v*(v+1))&1)==0`) preserving native basic blocks, and `DominatorTree`/`LoopInfo` inter-procedural heat analysis (`MIRAGE_PROFILE=full|balanced`) with configurable `MIRAGE_MBA_BUDGET`.
-- **Evaluation**: 100-pair randomized equivalence fuzzing, `full` vs `balanced` reconciled benchmarks, 40-kernel stripped-ELF native CFG + constant exposure + MBA pattern oracle + `radare2`/`z3-solver` CI evaluation, and Ed25519-signed benchmark manifests (`benchmarks/verify_artifact.py`).
+- **Transformations**: Mixed Boolean-Arithmetic identities (`add`, `sub`, `xor`), entry-hoisted volatile-masked constant blinding (`^` share across `BinaryOperator`/`ICmpInst`/`StoreInst`/`SelectInst`/`PHINode`/calls), volatile-backed decoy CFG diamonds (`((v*(v+1))&1)==0`), and `DominatorTree`/`LoopInfo` inter-procedural heat analysis (`MIRAGE_PROFILE=full|balanced`) with configurable `MIRAGE_MBA_BUDGET`.
+- **Evaluation**: 100-pair randomized equivalence fuzzing, `full` vs `balanced` benchmarks across micro-samples + realistic crypto/compute workloads, 40-kernel stripped-ELF CFG validated against LLVM `opt -passes=dot-cfg` (`r=0.968`), constant exposure (`0.0%`), Z3 SSA IR lifting, `radare2` CI evaluation, and GitHub Sigstore OIDC artifact attestation (`actions/attest-build-provenance@v2`).
 
 ## 3. Control Center (`backend/` + `dashboard/`)
-- **Backend API (`v1.0.0`)**: Enforces Bearer token auth, role permissions (`reader`, `operator`, `auditor`, `admin`), strict `org_id` isolation across records, audit metadata, expiry sweeps, and report exports (`JSON`/`CSV`/`Markdown`), plus strict CORS and `413` body limits.
-- **Dashboard (`v1.0`)**: Interactive web console supporting authenticated live backend mode and static WebCrypto preview mode on GitHub Pages (fed directly from signed CI benchmark artifacts).
+- **Backend API (`v1.1.0`)**: Enforces Bearer token auth, role permissions (`reader`, `operator`, `auditor`, `admin`), strict `org_id` isolation across records, audit metadata, expiry sweeps, and report exports (`JSON`/`CSV`/`Markdown`), plus strict CORS and `413` body limits.
+- **Dashboard (`v1.1`)**: Interactive web console supporting authenticated live backend mode and static WebCrypto preview mode on GitHub Pages (fed directly from OIDC-attested CI benchmark artifacts).

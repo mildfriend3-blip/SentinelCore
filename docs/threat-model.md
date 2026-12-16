@@ -1,4 +1,4 @@
-# SentinelCore v1.0 Threat Model & Honest Limitations
+# SentinelCore v1.1 Threat Model & Honest Limitations
 
 SentinelCore follows a strict evidence-first rule: **no security guarantee is claimed without empirical testing and explicit boundary documentation.** See also [docs/security-review.md](security-review.md).
 
@@ -10,7 +10,7 @@ SentinelCore follows a strict evidence-first rule: **no security guarantee is cl
 - **Multi-tenant & API boundary enforcement**: All `/api/*` endpoints (except `/api/health`) require Bearer token authentication, RBAC permission checks, strict `org_id` scoping across records, audit events, org-scoped chain metadata, and expiry sweeps, strict CORS allowlisting, request-size limits (`413`), and server-derived audit actors.
 - **Concurrent & multi-process database access**: `HalfLifeEngine`, `AuditLedger`, and `AuthStore` synchronize multi-threaded requests via a shared `RLock`, SQLite WAL mode, and `busy_timeout = 5000`, verified across `8` concurrent worker threads (`120` mixed record ops) and `6` concurrent OS processes (`150` dual-sink checkpoints).
 
-### Known Limitations (v1.0 Scope)
+### Known Limitations (v1.1 Scope)
 1. **Strict-mode rollback is compensating, not distributed 2PC**: If the process is killed (`SIGKILL`) in the narrow window *after* SQLite commits and *before* the strict-mode compensating delete completes, the event remains durably in `audit_events` + `checkpoint_outbox` and converges on restart via `reconcile_checkpoints()`.
 2. **Local checkpoint files are not true WORM immutability**: `fcntl.flock` + `DirectorySyncError` prevent concurrent local write races and unsynced writes, **not** a privileged host/root attacker modifying local files. Production deployments require a separate WORM / S3 Object-Lock service.
 3. **Remote server is a reference implementation**: `IdempotentCheckpointStore` proves SQLite persistence, auth, hot backup/restore, and idempotent replay in tests, **not** multi-region high availability, replicated consensus, or managed key custody.
@@ -21,10 +21,10 @@ SentinelCore follows a strict evidence-first rule: **no security guarantee is cl
 
 ## MirageCC Threat Model (Experimental Research Platform)
 ### What it mitigates
-- **Naive AST / pattern-matching & simple CFG stripping**: Volatile-backed decoy diamonds and MBA identities expand stripped-ELF (`-s`) disassembly instructions (`+39.41%`), boolean/arithmetic ops (`+113.75%`), and stripped-object native basic blocks (`+86.67%`) across 40 kernels, while `opt -O3` simplifies `0.0%` of injected IR CFG blocks and leaves `86.3%` overall IR expansion surviving; `MIRAGE_PROFILE=balanced` reduces `xorshift_cipher.c` latency from `+157.33%` (`full`) to `+4.61%`.
+- **Naive AST signatures, simple CFG stripping & static constant scanning**: Entry-hoisted volatile XOR constant blinding reduces 40-kernel stripped-object hex constant exposure from `44/50` (`88.0%`) to **`0/50` (`0.0%`)** (`20.0%` on 5 sample executables due to a `.rodata` constant array in `quicksort_bench.c`). Volatile-backed decoy diamonds and MBA identities expand stripped-ELF (`-s`) disassembly instructions (`+71.99%`), boolean/arithmetic ops (`+248.13%`), and native basic blocks (`+86.67%`, validated against LLVM `opt -passes=dot-cfg` with `r=0.968` and `1.95` BB MAE across 80 graphs), while `opt -O3` simplifies `0.0%` of injected IR CFG blocks. All 3 structural classifiers drop post-MirageCC (`kNN-3`: `67.5% → 40.0%`; `NearestCentroid`: `67.5% → 60.0%`; `GaussianNB`: `60.0% → 50.0%`).
 
-### Known Limitations (v1.0 Scope)
-1. **Structural MBA & opaque predicates remain pattern-recognizable**: On the 40-kernel corpus, `re_workflow_eval.py`'s SSA pattern oracle detects `410` injected MBA/opaque patterns pre-`O3` and `106` residual patterns post-`O3`. `radare2` + `z3-solver` run automatically on CI `ubuntu-latest` runners (and report `not_installed_on_host` when absent locally on Termux/aarch64).
-2. **Mixed classifier effects — not proof against human/AI reverse engineering**: `kNN-3` accuracy drops `67.5% → 45.0%` (`42.5%` post-`O3`), whereas `NearestCentroid` (`67.5% → 72.5%`) and `GaussianNB` (`60.0% → 67.5%`) shift positively due to expanded arithmetic ratios. Structural classifier metrics do **not** prove resistance against interactive decompilers (Ghidra/IDA) or LLM agents.
-3. **High literal-constant exposure**: `44/50` (`88.0%`) hex literals across the 40-kernel corpus remain recoverable in stripped objects because constant blinding is not yet implemented.
-4. **Hot-loop CPU overhead under `full` mode**: `xorshift_cipher.c` incurs `+157.33%` `internal_clock_monotonic` overhead under `full` (`+96.43%` wall) vs `+4.61%` under `MIRAGE_PROFILE=balanced` ([docs/benchmark-report.md](benchmark-report.md)).
+### Known Limitations (v1.1 Scope)
+1. **Structural MBA & opaque predicates remain pattern-recognizable**: On the 40-kernel corpus, `re_workflow_eval.py`'s SSA pattern oracle detects `416` injected MBA/opaque patterns pre-`O3` and `136` residual patterns post-`O3`. `radare2` + Z3 SSA lifting run automatically on CI `ubuntu-latest` hosts and report `not_installed_on_host` locally on Termux/`aarch64`.
+2. **Global `.rodata` arrays & single-layer XOR shares remain unblinded/invertible**: Global read-only initializer tables (such as `quicksort_bench.c`) remain exposed (`0.2` sample rate), and entry-hoisted 1-share XOR blinding prevents trivial literal grepping without defending against dynamic tainting or symbolic execution.
+3. **Provenance trust separation**: Local manifests embedded with an ephemeral key check file integrity only; independent third-party signer provenance requires GitHub OIDC Sigstore attestations (`actions/attest-build-provenance@v2`) generated by CI.
+4. **Hot-loop CPU overhead under `full` mode**: On realistic workloads ([docs/benchmark-report.md](benchmark-report.md)), `sha256_merkle_batch.c` incurs `+114.79%` overhead under `full` vs **`+4.41%`** under `MIRAGE_PROFILE=balanced` (`matrix_convolve.c`: `+117.38% → +10.13%`; `spn_stream_cipher.c`: `+17.73% → +2.60%`).

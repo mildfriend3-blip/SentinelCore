@@ -33,6 +33,12 @@ class TestMirageCC(unittest.TestCase):
             self.assertGreater(ir["transforms"]["mba_rewrites"], 0)
             disasm = sample.get("disassembly", {})
             self.assertGreater(disasm["mirage"]["disasm_instructions"], disasm["baseline"]["disasm_instructions"])
+        bal = report.get("selective_balanced_samples", [])
+        self.assertEqual(len(bal), len(report["samples"]))
+        xorshift_bal = next(r for r in bal if r["sample"] == "xorshift_cipher.c")
+        self.assertEqual(xorshift_bal["ir_metrics"].get("profile"), "balanced")
+        self.assertGreater(xorshift_bal["ir_metrics"].get("skipped_hot_loop_ops", 0), 0)
+        self.assertTrue(xorshift_bal["behaviour_preserved"])
 
     def test_measure_runs_detects_flaky_trial(self) -> None:
         with tempfile.TemporaryDirectory() as td:

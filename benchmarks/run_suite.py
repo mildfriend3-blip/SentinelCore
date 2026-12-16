@@ -21,9 +21,13 @@ if str(ROOT / "mirage-engine" / "benchmarks") not in sys.path:
 if str(ROOT / "mirage-engine" / "analysis") not in sys.path:
     sys.path.insert(0, str(ROOT / "mirage-engine" / "analysis"))
 
+if str(ROOT / "benchmarks") not in sys.path:
+    sys.path.insert(0, str(ROOT / "benchmarks"))
+
 from adversarial_eval import evaluate_adversarial_resilience
 from core.engine import HalfLifeEngine
 from deobfuscation_eval import evaluate_corpus as evaluate_deobfuscation_corpus
+from provenance import collect_provenance, sign_benchmark_artifacts
 from re_workflow_eval import evaluate_re_workflows
 from run_benchmarks import run_all as run_mirage_benchmarks
 
@@ -85,53 +89,50 @@ def _sanitize_paths(obj: Any) -> Any:
     return obj
 
 
-def _collect_provenance() -> dict[str, Any]:
-    clang_ver = "unknown"
-    try:
-        proc = subprocess.run(["clang", "--version"], capture_output=True, text=True, check=False)
-        if proc.returncode == 0 and proc.stdout:
-            clang_ver = proc.stdout.splitlines()[0].strip()
-    except OSError:
-        pass
-    git_sha = "unknown"
-    try:
-        proc = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=False)
-        if proc.returncode == 0:
-            git_sha = proc.stdout.strip()
-    except OSError:
-        pass
-    return {
-        "os": platform.system(),
-        "machine": platform.machine(),
-        "cpu_count": os.cpu_count(),
-        "python_version": platform.python_version(),
-        "clang_version": clang_ver,
-        "git_commit": git_sha,
-        "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    }
-
-
 def _render_markdown_report(combined: dict[str, Any]) -> str:
     prov = combined["provenance"]
     hl = combined["halflife"]
     mir = combined["mirage"]
     deobf = combined["deobfuscation_baseline"]
     re_wf = combined["re_workflow_evaluation"]
+    ext = re_wf["external_decompiler_probe"]
+    z3_o = re_wf["z3_smt_oracle"]
+    const_c = re_wf["corpus_constant_exposure_summary"]
+    ext_line = f"`{ext['status']}`"
+    if ext.get("available"):
+        ext_line = (
+            f"`executed` (`{ext['engine']}` across {ext['samples_evaluated']} stripped binaries: "
+            f"`+{ext['avg_pdc_line_expansion_pct']}%` `pdc` pseudo-C lines, "
+            f"`+{ext['avg_agj_block_expansion_pct']}%` `agj` CFG blocks)"
+        )
+    z3_line = f"`{z3_o['status']}`"
+    if z3_o.get("available"):
+        z3_line = (
+            f"`executed` (`{z3_o['engine']}`: `{z3_o['identities_proven_invertible']}/"
+            f"{z3_o['identities_tested']}` MBA/opaque rules proven bitvector-invertible with 0 counterexamples)"
+        )
+
+    bal_by_sample = {s["sample"]: s for s in mir.get("selective_balanced_samples", [])}
+
     lines = [
-        "# SentinelCore v0.9 Reproducible Benchmark Report",
+        "# SentinelCore v1.0 Reproducible Benchmark Report",
         "",
-        "Generated automatically by `python3 benchmarks/run_suite.py` directly from "
-        "[benchmarks/latest_results.json](../benchmarks/latest_results.json).",
+        "Generated automatically by `python3 benchmarks/run_suite.py` and cryptographically signed via Ed25519 "
+        "in [benchmarks/latest_results.manifest.json](../benchmarks/latest_results.manifest.json).",
+        "Verify integrity anytime with `python3 benchmarks/verify_artifact.py`.",
         "",
-        "## 1. Execution Environment & Provenance",
+        "## 1. Execution Environment & Cryptographic Provenance",
         f"- **OS / Architecture:** `{prov['os']}` / `{prov['machine']}` (`{prov['cpu_count']}` logical CPUs)",
         f"- **Compiler / Runtime:** `{prov['clang_version']}` | Python `{prov['python_version']}`",
-        f"- **Timestamp (UTC) / Commit:** `{prov['generated_at_utc']}` | `{prov['git_commit']}`",
+        f"- **Timestamp (UTC) / Git Commit:** `{prov['generated_at_utc']}` | `{prov['git_commit']}` (`git_core_dirty={prov['git_core_dirty']}`)",
+        f"- **Source Tree SHA-256 (`source_tree_sha256`):** `{prov['source_tree_sha256']}`",
+        f"- **CI Run ID:** `{prov.get('ci_run_id')}`",
         "",
         "## 2. Measurement Methodology (Zero Mismatched Figures)",
         "- **`subprocess_wall_median`**: 15 measured runs + 2 warmup runs discarded via Python `time.perf_counter()` around child execution (includes process launch overhead).",
-        "- **`internal_clock_monotonic`**: 15 measured runs + 2 warmup runs using `clock_gettime(CLOCK_MONOTONIC)` inside the binary loop (excludes process startup; used when `internal_ms=` is emitted, while `wall_execution_time_overhead_pct` is always recorded alongside).",
-        "- **`adversarial_evaluation` reconciliation**: Reuses the exact same `N=15` `-O2` sample measurements rather than re-running a separate 5-trial timing pass.",
+        "- **`internal_clock_monotonic`**: 15 measured runs + 2 warmup runs using `clock_gettime(CLOCK_MONOTONIC)` inside the binary loop (excludes process startup; `wall_execution_time_overhead_pct` is always recorded alongside).",
+        "- **Profile Comparison (`full` vs `balanced`)**: `full` applies MBA uniformly across functions; `balanced` uses LLVM `DominatorTree` + `LoopInfo` + inter-procedural callsite heat analysis to skip hot loops (`loopDepth > 0` / loop callees) while retaining non-loop CFG transforms.",
+        "- **`adversarial_evaluation` reconciliation**: Reuses the exact `N=15` `-O2` sample measurements rather than re-running a separate 5-trial timing pass.",
         "",
         "## 3. HalfLifeFS Cryptographic Latency & Audit Integrity",
         f"- **Audit Chain Valid:** `{hl['audit_chain_valid']}` (`{hl['checked_audit_events']}` checked events)",
@@ -145,16 +146,19 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
         )
     lines.extend([
         "",
-        "## 4. MirageCC -O2 Primary Workload & Timing Variance (`N=15`, `warmup=2`)",
+        "## 4. MirageCC -O2 Workloads: `full` (`N=15`) vs `balanced` Loop-Aware (`N=9`)",
         f"- **All Measured Trials Consistent & Exact Output Preserved:** `{mir['all_behaviours_preserved']}`",
         "",
-        "| Sample | Timing Method | Primary Overhead % | Wall Overhead % | Baseline Median (ms) | Mirage Median (ms) | Mirage IQR / Stdev (ms) | Binary Size Overhead % |",
+        "| Sample | Timing Method | Full Overhead % | Balanced Overhead % | Skipped Hot Ops (`balanced`) | Full Wall % | Full IQR / Stdev (ms) | Binary Size Overhead % |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ])
     for s in mir["samples"]:
         ms = s["mirage_timing_stats"]
+        bs = bal_by_sample.get(s["sample"], {})
+        bal_pct = f"`{bs['execution_time_overhead_pct']:+.2f}%`" if "execution_time_overhead_pct" in bs else "N/A"
+        skipped = bs.get("ir_metrics", {}).get("skipped_hot_loop_ops", "N/A")
         lines.append(
-            f"| `{s['sample']}` | `{s['timing_source']}` | `{s['execution_time_overhead_pct']:+.2f}%` | `{s['wall_execution_time_overhead_pct']:+.2f}%` | {s['baseline_avg_ms']} | {s['mirage_avg_ms']} | {ms['iqr_ms']} / {ms['stdev_ms']} | `{s['binary_size_overhead_pct']:+.2f}%` |"
+            f"| `{s['sample']}` | `{s['timing_source']}` | `{s['execution_time_overhead_pct']:+.2f}%` | {bal_pct} | `{skipped}` | `{s['wall_execution_time_overhead_pct']:+.2f}%` | {ms['iqr_ms']} / {ms['stdev_ms']} | `{s['binary_size_overhead_pct']:+.2f}%` |"
         )
     lines.extend([
         "",
@@ -162,9 +166,11 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
         f"- **40-Kernel Behaviour Preserved:** `{deobf['all_behaviours_preserved']}`",
         f"- **Stripped ELF (`-s`) Machine Instruction / Bool-Arith Expansion:** `+{deobf['avg_stripped_binary_instruction_expansion_pct']}%` / `+{deobf['avg_stripped_binary_bool_arith_expansion_pct']}%`",
         f"- **Stripped Object Native Basic-Block Expansion / McCabe Delta:** `+{re_wf['native_stripped_cfg_summary']['avg_stripped_object_bb_expansion_pct']}%` / `+{re_wf['native_stripped_cfg_summary']['avg_stripped_object_cyclomatic_delta']}`",
+        f"- **40-Kernel Constant Exposure Audit (`{const_c['kernels_with_hex_literals']}` kernels with hex literals):** `{const_c['recovered_from_stripped_objects']}/{const_c['total_constants_found']}` recovered (`{const_c['corpus_constant_exposure_rate']}` exposure rate)",
         f"- **LLVM `opt -O3` Recovery (`expression_recovery_rate` / `cfg_simplification_rate` / `survival_ratio`):** `{deobf['avg_expression_recovery_rate']}` / `{deobf['avg_cfg_simplification_rate']}` / `{deobf['avg_post_o3_ir_survival_ratio']}`",
         f"- **Structural SSA MBA Pattern Oracle Hits (Pre-O3 -> Post-O3 Residual):** `{re_wf['mba_pattern_oracle_summary']['pre_o3_matched_mba_and_opaque_patterns']}` → `{re_wf['mba_pattern_oracle_summary']['post_o3_residual_matched_patterns']}`",
-        f"- **External Headless Decompiler (`{re_wf['external_decompiler_probe']['engine']}`):** `{re_wf['external_decompiler_probe']['status']}`",
+        f"- **Z3 SMT MBA Oracle:** {z3_line}",
+        f"- **External Headless Decompiler (`{ext['engine']}`):** {ext_line}",
         "",
         "| Structural IR Classifier | Baseline Acc | Post-Mirage Acc | Post-`opt -O3` Acc |",
         "| --- | --- | --- | --- |",
@@ -178,6 +184,7 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
 
 
 def run_full_suite(write_output: bool = True) -> dict[str, Any]:
+    provenance = collect_provenance(ROOT)
     halflife = run_halflife_benchmarks()
     mirage = run_mirage_benchmarks()
     adversarial = evaluate_adversarial_resilience(precomputed_samples=mirage["samples"])
@@ -186,7 +193,7 @@ def run_full_suite(write_output: bool = True) -> dict[str, Any]:
     combined = _sanitize_paths(
         {
             "generated_at_epoch": time.time(),
-            "provenance": _collect_provenance(),
+            "provenance": provenance,
             "halflife": halflife,
             "mirage": mirage,
             "adversarial_evaluation": adversarial,
@@ -202,6 +209,7 @@ def run_full_suite(write_output: bool = True) -> dict[str, Any]:
         dash_path.write_text(payload, encoding="utf-8")
         report_path = ROOT / "docs" / "benchmark-report.md"
         report_path.write_text(_render_markdown_report(combined), encoding="utf-8")
+        sign_benchmark_artifacts(ROOT, [out_path, dash_path, report_path], provenance)
     return combined
 
 

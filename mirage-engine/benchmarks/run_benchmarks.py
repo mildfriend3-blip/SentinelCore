@@ -77,7 +77,13 @@ def _measure_runs(binary: Path, runs: int = 15, warmup: int = 2) -> tuple[str, i
     return outputs[0], codes[0], all_consistent, wall_stats, int_stats
 
 
-def benchmark_sample(source_path: Path, opt_level: str = "-O2", runs: int = 15, warmup: int = 2) -> dict[str, Any]:
+def benchmark_sample(
+    source_path: Path,
+    opt_level: str = "-O2",
+    runs: int = 15,
+    warmup: int = 2,
+    profile: str = "full",
+) -> dict[str, Any]:
     plugin = _ensure_plugin()
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
@@ -96,6 +102,7 @@ def benchmark_sample(source_path: Path, opt_level: str = "-O2", runs: int = 15, 
 
         env = os.environ.copy()
         env["MIRAGE_REPORT_PATH"] = str(report_file)
+        env["MIRAGE_PROFILE"] = profile
         subprocess.run(
             ["clang", opt_level, f"-fpass-plugin={plugin}", rel_src, "-o", str(mirage_bin)],
             cwd=REPO_ROOT,
@@ -174,17 +181,19 @@ def benchmark_sample(source_path: Path, opt_level: str = "-O2", runs: int = 15, 
 
 def run_all(opt_levels: tuple[str, ...] = ("-O0", "-O2", "-O3")) -> dict[str, Any]:
     samples = sorted(SAMPLES_DIR.glob("*.c"))
-    primary_results = [benchmark_sample(s, opt_level="-O2", runs=15, warmup=2) for s in samples]
+    primary_results = [benchmark_sample(s, opt_level="-O2", runs=15, warmup=2, profile="full") for s in samples]
+    selective_results = [benchmark_sample(s, opt_level="-O2", runs=9, warmup=2, profile="balanced") for s in samples]
     matrix_results = []
     for opt in opt_levels:
         for s in samples:
-            matrix_results.append(benchmark_sample(s, opt_level=opt, runs=9, warmup=2))
+            matrix_results.append(benchmark_sample(s, opt_level=opt, runs=9, warmup=2, profile="full"))
 
     return {
         "engine": "MirageCC",
         "plugin": str(PLUGIN_PATH.resolve().relative_to(REPO_ROOT.resolve())),
-        "all_behaviours_preserved": all(r["behaviour_preserved"] for r in matrix_results),
+        "all_behaviours_preserved": all(r["behaviour_preserved"] for r in matrix_results + selective_results),
         "samples": primary_results,
+        "selective_balanced_samples": selective_results,
         "optimization_matrix": matrix_results,
     }
 

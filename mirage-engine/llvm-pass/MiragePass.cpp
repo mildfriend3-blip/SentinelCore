@@ -2,8 +2,10 @@
 // Applies Mixed Boolean-Arithmetic (MBA) rewrites and algebraic opaque predicates,
 // and emits pre/post IR complexity metrics.
 
+#include "llvm/Analysis/LoopInfo.h"
 #include "llvm/IR/BasicBlock.h"
 #include "llvm/IR/Constants.h"
+#include "llvm/IR/Dominators.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
@@ -15,6 +17,7 @@
 
 #include <cstdlib>
 #include <fstream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -57,18 +60,59 @@ public:
     IRStats before = collectModuleStats(M);
     unsigned mbaRewrites = 0;
     unsigned opaquePredicates = 0;
+    unsigned skippedHotLoopOps = 0;
+
+    std::string profile = "full";
+    if (const char *envProf = std::getenv("MIRAGE_PROFILE")) {
+      profile = envProf;
+    }
+    const bool selectiveMode = (profile == "balanced" || profile == "selective" || profile == "low-overhead");
+    unsigned globalMbaBudget = selectiveMode ? 32u : 192u;
+    if (const char *envBudget = std::getenv("MIRAGE_MBA_BUDGET")) {
+      int parsed = std::atoi(envBudget);
+      if (parsed >= 0) {
+        globalMbaBudget = static_cast<unsigned>(parsed);
+      }
+    }
+
+    // Inter-procedural hot-callee detection: functions called from inside any natural loop.
+    std::set<const Function *> calledInLoop;
+    for (Function &F : M) {
+      if (F.isDeclaration() || F.empty())
+        continue;
+      DominatorTree DT(F);
+      LoopInfo LI;
+      LI.analyze(DT);
+      for (BasicBlock &BB : F) {
+        if (LI.getLoopDepth(&BB) == 0)
+          continue;
+        for (Instruction &I : BB) {
+          if (auto *CB = dyn_cast<CallBase>(&I)) {
+            if (Function *Callee = CB->getCalledFunction()) {
+              calledInLoop.insert(Callee);
+            }
+          }
+        }
+      }
+    }
 
     for (Function &F : M) {
-      if (F.isDeclaration())
+      if (F.isDeclaration() || F.empty())
         continue;
       if (F.getName().starts_with("__mirage_"))
         continue;
+
+      DominatorTree DT(F);
+      LoopInfo LI;
+      LI.analyze(DT);
+      const bool fnIsHotCallee = calledInLoop.count(&F) > 0;
 
       std::vector<BinaryOperator *> addOps;
       std::vector<BinaryOperator *> subOps;
       std::vector<BinaryOperator *> xorOps;
 
       for (BasicBlock &BB : F) {
+        bool inLoop = LI.getLoopDepth(&BB) > 0;
         for (Instruction &I : BB) {
           auto *BinOp = dyn_cast<BinaryOperator>(&I);
           if (!BinOp || !BinOp->getType()->isIntegerTy())
@@ -76,6 +120,10 @@ public:
           unsigned bw = BinOp->getType()->getIntegerBitWidth();
           if (bw < 8 || bw > 64)
             continue;
+          if (selectiveMode && (inLoop || fnIsHotCallee)) {
+            skippedHotLoopOps++;
+            continue;
+          }
           if (BinOp->getOpcode() == Instruction::Add)
             addOps.push_back(BinOp);
           else if (BinOp->getOpcode() == Instruction::Sub)
@@ -86,10 +134,9 @@ public:
       }
 
       // Apply MBA identity: a + b == (a ^ b) + ((a & b) << 1)
-      // Bound rewrites per function to keep code size overhead predictable.
-      const unsigned maxMbaPerFn = 24;
+      // Bound total rewrites via configurable budget.
       for (BinaryOperator *Add : addOps) {
-        if (mbaRewrites >= maxMbaPerFn * 8)
+        if (mbaRewrites >= globalMbaBudget)
           break;
         IRBuilder<> B(Add);
         Value *A = Add->getOperand(0);
@@ -105,7 +152,7 @@ public:
 
       // Apply MBA identity: a - b == (a & ~b) - (~a & b)
       for (BinaryOperator *Sub : subOps) {
-        if (mbaRewrites >= maxMbaPerFn * 8)
+        if (mbaRewrites >= globalMbaBudget)
           break;
         IRBuilder<> B(Sub);
         Value *A = Sub->getOperand(0);
@@ -122,7 +169,7 @@ public:
 
       // Apply MBA identity: a ^ b == (a | b) - (a & b)
       for (BinaryOperator *Xor : xorOps) {
-        if (mbaRewrites >= maxMbaPerFn * 8)
+        if (mbaRewrites >= globalMbaBudget)
           break;
         IRBuilder<> B(Xor);
         Value *A = Xor->getOperand(0);
@@ -135,15 +182,18 @@ public:
         mbaRewrites++;
       }
 
-      // Insert an algebraic opaque predicate at entry of eligible functions:
-      // Let v be an integer arg (or 32-bit stack load). ((v * (v + 1)) & 1) == 0 is always true.
-      if (F.size() >= 1 && F.getEntryBlock().getFirstInsertionPt() != F.getEntryBlock().end()) {
+      // Insert an opaque diamond at entry of non-hot-loop functions (or all functions in full mode).
+      // DecoyBB includes a volatile side-effect on an unreachable local slot so backend
+      // BranchFolding cannot collapse the CFG block back into RealBody.
+      if (!(selectiveMode && fnIsHotCallee) &&
+          F.size() >= 1 && F.getEntryBlock().getFirstInsertionPt() != F.getEntryBlock().end()) {
         BasicBlock &Entry = F.getEntryBlock();
         auto SplitIt = Entry.getFirstNonPHIOrDbgOrAlloca();
         if (SplitIt != Entry.end() && !isa<LandingPadInst>(&*SplitIt)) {
           Instruction *SplitPt = &*SplitIt;
           BasicBlock *RealBody = Entry.splitBasicBlock(SplitPt, "mirage.real");
           BasicBlock *DecoyBB = BasicBlock::Create(M.getContext(), "mirage.decoy", &F);
+          BasicBlock *DecoyTrap = BasicBlock::Create(M.getContext(), "mirage.decoy.sub", &F);
 
           // Remove the unconditional branch added by splitBasicBlock and replace with conditional.
           Entry.getTerminator()->eraseFromParent();
@@ -158,9 +208,19 @@ public:
           Value *AlwaysTrue = EB.CreateICmpEQ(Parity, ConstantInt::get(I32, 0), "mirage.opaque");
           EB.CreateCondBr(AlwaysTrue, RealBody, DecoyBB);
 
-          // Decoy block loops back harmlessly to RealBody (never executed at runtime).
+          // Unreachable decoy diamond with volatile perturbation so machine CFG preserves blocks & edges.
           IRBuilder<> DB(DecoyBB);
-          DB.CreateBr(RealBody);
+          Value *DecoyMix = DB.CreateXor(V, ConstantInt::get(I32, 0x5A5A5A5A), "mirage.decoy_mix");
+          DB.CreateAlignedStore(DecoyMix, VolatileSeed, Align(4), /*isVolatile=*/true);
+          Value *DecoyParity = DB.CreateAnd(DecoyMix, ConstantInt::get(I32, 1), "mirage.dpar");
+          Value *DecoyCond = DB.CreateICmpEQ(DecoyParity, ConstantInt::get(I32, 0), "mirage.dcond");
+          DB.CreateCondBr(DecoyCond, DecoyTrap, RealBody);
+
+          IRBuilder<> DT_B(DecoyTrap);
+          Value *DecoyTrapVal = DT_B.CreateAdd(DecoyMix, ConstantInt::get(I32, 0x13579BDF), "mirage.dtrap");
+          DT_B.CreateAlignedStore(DecoyTrapVal, VolatileSeed, Align(4), /*isVolatile=*/true);
+          DT_B.CreateBr(RealBody);
+
           opaquePredicates++;
         }
       }
@@ -170,6 +230,9 @@ public:
 
     std::string reportJson =
         "{\"module\":\"" + M.getName().str() + "\"," +
+        "\"profile\":\"" + profile + "\"," +
+        "\"budget\":" + std::to_string(globalMbaBudget) + "," +
+        "\"skipped_hot_loop_ops\":" + std::to_string(skippedHotLoopOps) + "," +
         "\"before\":{\"functions\":" + std::to_string(before.functions) +
         ",\"basic_blocks\":" + std::to_string(before.basicBlocks) +
         ",\"instructions\":" + std::to_string(before.instructions) +

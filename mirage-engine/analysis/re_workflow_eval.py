@@ -254,6 +254,17 @@ def run_pattern_deobfuscation_oracle(ir_text: str) -> dict[str, Any]:
     }
 
 
+def _extract_hex_constants(c_src: Path) -> list[str]:
+    txt = c_src.read_text(encoding="utf-8", errors="ignore")
+    found = re.findall(r"\b0x([0-9a-fA-F]{4,8})[uUlL]*\b", txt)
+    seen: list[str] = []
+    for h in found:
+        norm = h.lower()
+        if norm not in seen:
+            seen.append(norm)
+    return seen
+
+
 def _audit_constant_leakage(binary: Path, expected_constants: list[str]) -> dict[str, Any]:
     objdump = shutil.which("llvm-objdump") or shutil.which("objdump")
     disasm_text = ""
@@ -262,44 +273,107 @@ def _audit_constant_leakage(binary: Path, expected_constants: list[str]) -> dict
     raw_bytes = binary.read_bytes()
     recovered = []
     for c in expected_constants:
-        le = int(c, 16).to_bytes(4, byteorder="little")
-        if c.lower() in disasm_text or le in raw_bytes:
+        val = int(c, 16)
+        le = val.to_bytes(4, byteorder="little")
+        # Also detect split 16-bit MOVZ/MOVK halves on AArch64 or raw literal in disassembly
+        hi16 = f"{(val >> 16) & 0xffff:x}"
+        lo16 = f"{val & 0xffff:x}"
+        if c.lower() in disasm_text or le in raw_bytes or (hi16 != "0" and f"#{'' if hi16 == '0' else '0x' + hi16}" in disasm_text and f"0x{lo16}" in disasm_text):
             recovered.append(c)
     return {
         "total": len(expected_constants),
         "recovered": len(recovered),
-        "exposure_rate": round(len(recovered) / max(len(expected_constants), 1), 3),
+        "exposure_rate": round(len(recovered) / len(expected_constants), 3) if expected_constants else None,
     }
 
 
-def _probe_external_decompiler(base_bin: Path, mir_bin: Path) -> dict[str, Any]:
+def _run_z3_smt_mba_probe() -> dict[str, Any]:
+    """Use Microsoft Z3 SMT solver (when installed) to check algebraic invertibility of MirageCC rules."""
+    try:
+        import z3  # type: ignore
+    except ImportError:
+        return {"engine": "z3-solver", "available": False, "status": "not_installed_on_host"}
+
+    a, b, v = z3.BitVecs("a b v", 32)
+    checks = {
+        "mba_add": ((a ^ b) + ((a & b) << 1)) != (a + b),
+        "mba_xor": ((a | b) - (a & b)) != (a ^ b),
+        "mba_sub": ((a & ~b) - (~a & b)) != (a - b),
+        "opaque_even_product": (((v * (v + 1)) & 1) != 0),
+    }
+    results = {}
+    proven = 0
+    for name, neg_claim in checks.items():
+        s = z3.Solver()
+        s.add(neg_claim)
+        res = s.check()
+        eq_ok = res == z3.unsat
+        if eq_ok:
+            proven += 1
+        results[name] = "unsat_no_counterexample" if eq_ok else str(res)
+    return {
+        "engine": f"z3 {z3.get_version_string()}",
+        "available": True,
+        "status": "executed",
+        "identities_proven_invertible": proven,
+        "identities_tested": len(checks),
+        "proofs": results,
+    }
+
+
+def _probe_external_decompiler_sample(base_bin: Path, mir_bin: Path) -> dict[str, Any]:
     r2 = shutil.which("r2") or shutil.which("rizin")
     if not r2:
-        return {
-            "engine": "radare2/rizin",
-            "available": False,
-            "status": "not_installed_on_host",
-        }
-    out = {}
+        return {"engine": "radare2/rizin", "available": False, "status": "not_installed_on_host"}
+    out: dict[str, Any] = {}
     for label, p in (("baseline", base_bin), ("mirage", mir_bin)):
-        pdc = subprocess.run([r2, "-q", "-e", "scr.color=0", "-c", "aaa; pdc @ main", str(p)], capture_output=True, text=True, check=False)
-        agj = subprocess.run([r2, "-q", "-e", "scr.color=0", "-c", "aaa; agj @ main", str(p)], capture_output=True, text=True, check=False)
+        aflj = subprocess.run([r2, "-q", "-e", "scr.color=0", "-c", "aaa; aflj", str(p)], capture_output=True, text=True, check=False)
+        pdc = subprocess.run([r2, "-q", "-e", "scr.color=0", "-c", "aaa; s main; pdc", str(p)], capture_output=True, text=True, check=False)
+        agj = subprocess.run([r2, "-q", "-e", "scr.color=0", "-c", "aaa; s main; agj", str(p)], capture_output=True, text=True, check=False)
+        pdc_lines = [ln for ln in pdc.stdout.splitlines() if ln.strip()]
+        gotos = sum(1 for ln in pdc_lines if "goto " in ln)
+        agj_blocks = 0
+        agj_cc = 0
+        if agj.stdout.strip().startswith("["):
+            parsed = json.loads(agj.stdout)
+            if parsed and isinstance(parsed[0], dict):
+                blocks = parsed[0].get("blocks", [])
+                agj_blocks = len(blocks)
+                agj_edges = sum(int(bool(b.get("jump") is not None)) + int(bool(b.get("fail") is not None)) for b in blocks)
+                agj_cc = max(1, agj_edges - agj_blocks + 2) if agj_blocks else 0
+        aflj_funcs = len(json.loads(aflj.stdout)) if aflj.stdout.strip().startswith("[") else 0
         out[label] = {
-            "pdc_lines": len([ln for ln in pdc.stdout.splitlines() if ln.strip()]),
-            "agj_blocks": len(json.loads(agj.stdout)[0].get("blocks", [])) if agj.stdout.strip().startswith("[") else 0,
+            "recovered_functions": aflj_funcs,
+            "main_agj_blocks": agj_blocks,
+            "main_agj_cyclomatic": agj_cc,
+            "main_pdc_lines": len(pdc_lines),
+            "main_pdc_gotos": gotos,
         }
-    return {"engine": Path(r2).name, "available": True, "status": "executed", **out}
+    b_pdc = max(out["baseline"]["main_pdc_lines"], 1)
+    b_blk = max(out["baseline"]["main_agj_blocks"], 1)
+    ver_proc = subprocess.run([r2, "-version"], capture_output=True, text=True, check=False)
+    ver = ver_proc.stdout.splitlines()[0].strip() if ver_proc.stdout else Path(r2).name
+    return {
+        "engine": ver,
+        "available": True,
+        "status": "executed",
+        "pdc_line_expansion_pct": round(((out["mirage"]["main_pdc_lines"] - b_pdc) / b_pdc) * 100.0, 2),
+        "agj_block_expansion_pct": round(((out["mirage"]["main_agj_blocks"] - b_blk) / b_blk) * 100.0, 2),
+        **out,
+    }
 
 
 def evaluate_re_workflows() -> dict[str, Any]:
-    """Run native stripped-ELF CFG reconstruction, constant leakage & MBA/opaque-predicate cracking eval."""
+    """Run 40-kernel stripped-ELF CFG recovery, 40-kernel constant audit, MBA oracle, Z3 & r2 checks."""
     if not PLUGIN_PATH.exists():
         subprocess.run(["make"], cwd=MIRAGE_DIR, check=True)
 
     corpus_cfg_rows: list[dict[str, Any]] = []
+    corpus_const_rows: list[dict[str, Any]] = []
     oracle_rows: list[dict[str, Any]] = []
     sample_re_rows: list[dict[str, Any]] = []
-    ext_decompiler_sample: dict[str, Any] = {}
+    ext_decompiler_reports: list[dict[str, Any]] = []
+    ext_probe_meta: dict[str, Any] = {"engine": "radare2/rizin", "available": False, "status": "not_installed_on_host"}
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
@@ -325,6 +399,10 @@ def evaluate_re_workflows() -> dict[str, Any]:
                 }
             )
 
+            hex_consts = _extract_hex_constants(src)
+            const_info = _audit_constant_leakage(mir_obj, hex_consts)
+            corpus_const_rows.append({"kernel": src.name, **const_info})
+
             base_ll = tmp_dir / f"{src.stem}_base.ll"
             mir_ll = tmp_dir / f"{src.stem}_mir.ll"
             rec_ll = tmp_dir / f"{src.stem}_rec.ll"
@@ -349,7 +427,7 @@ def evaluate_re_workflows() -> dict[str, Any]:
                 }
             )
 
-        for idx, src in enumerate(sorted(SAMPLES_DIR.glob("*.c"))):
+        for src in sorted(SAMPLES_DIR.glob("*.c")):
             base_bin = tmp_dir / f"{src.stem}_sbase"
             mir_bin = tmp_dir / f"{src.stem}_smir"
             subprocess.run(["clang", "-O2", "-s", str(src), "-o", str(base_bin)], check=True)
@@ -359,9 +437,16 @@ def evaluate_re_workflows() -> dict[str, Any]:
             )
             b_cfg = analyze_stripped_native_cfg(base_bin)
             m_cfg = analyze_stripped_native_cfg(mir_bin)
-            const_info = _audit_constant_leakage(mir_bin, MAGIC_CONSTANTS.get(src.name, []))
-            if idx == 0:
-                ext_decompiler_sample = _probe_external_decompiler(base_bin, mir_bin)
+            consts = MAGIC_CONSTANTS.get(src.name) or _extract_hex_constants(src)
+            const_info = _audit_constant_leakage(mir_bin, consts)
+            de_probe = _probe_external_decompiler_sample(base_bin, mir_bin)
+            if de_probe.get("available"):
+                ext_probe_meta = {
+                    "engine": de_probe["engine"],
+                    "available": True,
+                    "status": "executed",
+                }
+                ext_decompiler_reports.append({"sample": src.name, **de_probe})
             sample_re_rows.append(
                 {
                     "sample": src.name,
@@ -376,12 +461,34 @@ def evaluate_re_workflows() -> dict[str, Any]:
     avg_cyclo_delta = round(sum(r["native_cyclomatic_delta"] for r in corpus_cfg_rows) / n_k, 2)
     total_pre_o3_hits = sum(r["pre_o3_pattern_hits"] for r in oracle_rows)
     total_post_o3_hits = sum(r["post_o3_residual_pattern_hits"] for r in oracle_rows)
-    avg_const_exposure = round(
-        sum(r["constant_exposure"]["exposure_rate"] for r in sample_re_rows) / max(len(sample_re_rows), 1), 3
+
+    kernels_with_consts = [r for r in corpus_const_rows if r["total"] > 0]
+    total_corpus_consts = sum(r["total"] for r in corpus_const_rows)
+    rec_corpus_consts = sum(r["recovered"] for r in corpus_const_rows)
+    corpus_const_rate = round(rec_corpus_consts / max(total_corpus_consts, 1), 3) if total_corpus_consts else 0.0
+
+    avg_sample_const_exposure = round(
+        sum((r["constant_exposure"]["exposure_rate"] or 0.0) for r in sample_re_rows) / max(len(sample_re_rows), 1),
+        3,
     )
 
+    if ext_decompiler_reports:
+        ext_summary: dict[str, Any] = {
+            **ext_probe_meta,
+            "samples_evaluated": len(ext_decompiler_reports),
+            "avg_pdc_line_expansion_pct": round(
+                sum(r["pdc_line_expansion_pct"] for r in ext_decompiler_reports) / len(ext_decompiler_reports), 2
+            ),
+            "avg_agj_block_expansion_pct": round(
+                sum(r["agj_block_expansion_pct"] for r in ext_decompiler_reports) / len(ext_decompiler_reports), 2
+            ),
+            "samples": ext_decompiler_reports,
+        }
+    else:
+        ext_summary = ext_probe_meta
+
     return {
-        "evaluation": "MirageCC v0.9 Reverse-Engineering Workflow & De-obfuscation Oracle",
+        "evaluation": "MirageCC v1.0 Reverse-Engineering Workflow & De-obfuscation Oracle",
         "corpus_size": len(corpus_cfg_rows),
         "native_stripped_cfg_summary": {
             "avg_stripped_object_bb_expansion_pct": avg_bb_exp,
@@ -396,12 +503,21 @@ def evaluate_re_workflows() -> dict[str, Any]:
                 "composite MBA & constant blinding are needed before making anti-decompiler claims."
             ),
         },
+        "z3_smt_oracle": _run_z3_smt_mba_probe(),
+        "corpus_constant_exposure_summary": {
+            "kernels_audited": len(corpus_const_rows),
+            "kernels_with_hex_literals": len(kernels_with_consts),
+            "total_constants_found": total_corpus_consts,
+            "recovered_from_stripped_objects": rec_corpus_consts,
+            "corpus_constant_exposure_rate": corpus_const_rate,
+        },
         "stripped_executable_constant_exposure": {
-            "avg_magic_constant_exposure_rate": avg_const_exposure,
+            "avg_magic_constant_exposure_rate": avg_sample_const_exposure,
             "samples": sample_re_rows,
         },
-        "external_decompiler_probe": ext_decompiler_sample,
+        "external_decompiler_probe": ext_summary,
         "corpus_native_cfg": corpus_cfg_rows,
+        "corpus_constants": corpus_const_rows,
         "corpus_pattern_oracle": oracle_rows,
     }
 

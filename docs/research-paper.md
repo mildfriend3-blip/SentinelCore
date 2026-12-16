@@ -1,33 +1,31 @@
-# SentinelCore v0.9 — Research Methodology & Empirical Results
+# SentinelCore v1.0 — Research Methodology & Empirical Results
 
 ## 1. Abstract
-SentinelCore evaluates two complementary systems-security mechanisms behind a unified multi-tenant control plane:
-1. **HalfLifeFS:** Bounded cryptographic data retention using per-record AES-256-GCM DEKs, `PRAGMA secure_delete = ON`, persistent key management, and an HMAC-checkpointed SHA-256 audit ledger with `fcntl.flock` cross-process locking, explicit `DirectorySyncError` handling, a SQLite WAL `IdempotentCheckpointStore` reference server with authenticated hot backup/restore (`POST /checkpoints/backup`) and `503` recovery verification, plus multi-thread & multi-process stress tests.
-2. **MirageCC:** Semantics-preserving LLVM 21 New Pass Manager transformations (`add`/`sub`/`xor` Mixed Boolean-Arithmetic identities and volatile-seeded algebraic opaque predicates) evaluated across 100 randomized compiler pairs, reconciled `N=15` timing benchmarks distinguishing `internal_clock_monotonic` vs `subprocess_wall_median`, stripped-ELF native CFG recovery, an automated SSA MBA pattern-deobfuscation oracle, and a 40-kernel `opt -O3` recovery & multi-classifier baseline.
+SentinelCore combines a cryptographic data-retention engine (**HalfLifeFS**) with an experimental LLVM 21 code-transformation research platform (**MirageCC**) behind a multi-tenant REST control plane:
+1. **HalfLifeFS:** Bounded cryptographic data retention using per-record AES-256-GCM DEKs, `PRAGMA secure_delete = ON`, persistent key management, an HMAC-checkpointed SHA-256 audit ledger with `fcntl.flock` locking, explicit `DirectorySyncError` handling, `resync_missing_checkpoints()` backup-gap reconciliation, a SQLite WAL `IdempotentCheckpointStore` reference server with authenticated hot backup/restore, disaster-recovery drills (`scripts/backup_restore_drill.py`), and `8`-thread / `6`-process stress suites.
+2. **MirageCC:** Semantics-preserving LLVM 21 New Pass Manager transformations (`add`/`sub`/`xor` MBA identities, volatile-backed decoy CFG diamonds surviving native codegen, and `DominatorTree`/`LoopInfo` inter-procedural performance budgets `full` vs `balanced`), evaluated across 100 randomized compiler pairs, reconciled `N=15` benchmarks, 40-kernel stripped-ELF native CFG + constant exposure + MBA pattern oracle + `radare2`/`z3-solver` CI evaluation, and Ed25519-signed provenance manifests.
 
 ## 2. Benchmark & Evaluation Methodology
 
 ### 2.1 HalfLifeFS Verification
-- **Local Keystore & Directory Durability:** `verify_deletion()` asserts `keystore` scrubbing, `InvalidTag` on KEK unwrapping, and SQLite `PRAGMA secure_delete = ON`. `fsync_dir()` raises `DirectorySyncError` on failure (`test_halflife.py`), and `FileCheckpointSink` coordinates parallel OS writers with `fcntl.flock`.
-- **Remote Persistence, Hot Backup/Restore & Stress (`test_remote_resilience.py`, `test_stress_concurrency.py`):** `IdempotentCheckpointStore` (`WAL` + `synchronous = FULL`) enforces Bearer auth (`401`), `413` body limits, SHA-256 verified SQLite hot backups & restoration after DB corruption, HTTP `503` recovery convergence, `8`-thread mixed lifecycle stress (`120` records), and `6`-process concurrent dual-sink contention (`150` checkpoints + live hot backup).
+- **Local Keystore, Disaster Drills & Stress (`test_halflife.py`, `test_crash_subprocess.py`, `test_remote_resilience.py`, `test_stress_concurrency.py`, `scripts/backup_restore_drill.py`):** Verifies DEK scrubbing under `secure_delete`, `DirectorySyncError`, child `os._exit(137)` crash recovery, Bearer `401`/`400`/`413` boundaries, SQLite hot backup & restoration with `resync_missing_checkpoints()` catchup, HTTP `503` recovery, and concurrent load (`8` threads / `6` OS processes).
 
 ### 2.2 MirageCC Evaluation
-1. **Equivalence Fuzzing (`mirage-engine/tests/fuzz_equivalence.py`):** 25 randomized C kernels × 4 optimization levels (`-O0`..`-O3`) = `100` pairs asserting identical stdout and exit codes.
-2. **Reconciled Multi-Optimization Workload Benchmarks (`mirage-engine/benchmarks/run_benchmarks.py`):** 5 workloads over **15 measured runs + 2 warmup discarded**, validating every trial (`all_trials_consistent`) and reporting both `internal_clock_monotonic` (in-loop CPU clock when emitted) and `subprocess_wall_median` (full process execution) alongside `stdev` and `IQR`. `adversarial_eval.py` reuses these exact `N=15` measurements inside `run_suite.py` so no mismatched percentages appear.
-3. **40-Kernel RE Workflow & Recovery (`mirage-engine/analysis/deobfuscation_eval.py`, `re_workflow_eval.py`):**
-   - Evaluates 40 kernels (`algo`, `auth`, `cipher`, `hash`, 10 each) with stripped (`clang -O2 -s` / `--strip-all`) ELF native CFG & McCabe complexity reconstruction via `llvm-objdump`.
-   - Runs both LLVM `opt -passes='default<O3>'` and a structural SSA **MBA & Opaque-Predicate Pattern De-obfuscation Oracle**, plus dynamic probing for `radare2`/`rizin`.
+1. **Equivalence Fuzzing (`fuzz_equivalence.py`):** 25 randomized C kernels × 4 optimization levels = `100` pairs asserting identical stdout & exit codes.
+2. **Reconciled Multi-Profile Benchmarks (`run_benchmarks.py`):** Compares `full` (`N=15`, `warmup=2`) vs `balanced` (`N=9`, `warmup=2`, skipping hot loops via `LoopInfo` + callsite heat) across both `internal_clock_monotonic` and `subprocess_wall_median`.
+3. **40-Kernel RE Workflow & Signed Provenance (`deobfuscation_eval.py`, `re_workflow_eval.py`, `benchmarks/provenance.py`):** Measures stripped-ELF (`-s`/`--strip-all`) native CFG BB expansion, 40-kernel constant exposure, `opt -O3` + SSA MBA pattern cracking, optional `radare2` `pdc`/`agj` + `z3-solver` bitvector proofs, and signs artifacts with Ed25519 (`benchmarks/verify_artifact.py`).
 
-## 3. Observed Raw Results (Android / `aarch64` / Clang 21.1.8)
-Full machine-generated tables, variance distributions, and raw JSON (repo-relative paths) are published directly from `python3 benchmarks/run_suite.py` in [docs/benchmark-report.md](benchmark-report.md) and [benchmarks/latest_results.json](../benchmarks/latest_results.json).
+## 3. Observed Raw Results (`Android` / `aarch64` / Clang 21.1.8 & Signed Provenance)
+Full machine-generated tables and Ed25519 manifest hashes are in [docs/benchmark-report.md](benchmark-report.md), [benchmarks/latest_results.manifest.json](../benchmarks/latest_results.manifest.json), and [benchmarks/latest_results.json](../benchmarks/latest_results.json) (fresh `x86_64` `ubuntu-latest` runs with `radare2 6.2.6` and `z3-solver` are published via GitHub Actions CI & GitHub Pages).
 
 - **Fuzz Equivalence:** `100 / 100` pairs preserved exact runtime outputs.
-- **Hot-Loop Reconciled Overhead (`xorshift_cipher.c`, `-O2`, `N=15`):** `+162.01%` (`internal_clock_monotonic`, `9.129ms → 23.919ms`, `IQR=0.149ms`) and `+107.20%` (`subprocess_wall_median`, including process launch).
-- **40-Kernel Stripped-ELF & De-obfuscation Baseline:**
+- **Hot-Loop `full` vs `balanced` (`xorshift_cipher.c`, `-O2`):** `+157.33%` (`full`, `N=15`) → **`+4.61%`** (`balanced`, `skipped_hot_loop_ops=11`).
+- **40-Kernel Stripped-ELF & De-obfuscation Findings:**
   - Behaviour preservation: `40 / 40` (`100%`)
-  - Stripped ELF (`-s`) machine instructions / bool-arith expansion: `+23.47%` / `+95.14%`
-  - Stripped object native basic-block expansion / McCabe delta: `+0.81%` / `+0.05`
-  - `opt -O3` expression recovery / CFG simplification / survival ratio: `47.2%` / `85.0%` / `52.9%`
-  - Structural SSA MBA pattern-oracle hits (Pre-`O3` → Post-`O3` residual): `410` → `107`
-  - Structural IR classifiers: `NearestCentroid` `67.5% → 60.0%` (`50.0%` post-`O3`), `kNN-3` `67.5% → 62.5%` (`60.0%` post-`O3`), `GaussianNB` `60.0% → 72.5%` (`50.0%` post-`O3`).
-- **Explicit Limitation:** Single-layer MBA identities (`107` patterns matched post-`O3`) and simple `((v*(v+1))&1)==0` predicates (`+0.81%` native BB delta) do **not** stop interactive decompilers (Ghidra/IDA) or targeted de-obfuscation passes; multi-round composite MBA and constant-blinding remain open research work.
+  - Stripped ELF (`-s`) machine instructions / bool-arith expansion: `+39.41%` / `+113.75%`
+  - Stripped object native basic-block expansion / McCabe delta: **`+86.67%`** / `+0.05`
+  - 40-kernel constant exposure (`25` kernels with hex literals): `44/50` (`88.0%`) recovered in stripped objects
+  - `opt -O3` expression recovery / CFG simplification / survival ratio: `19.1%` / `0.0%` / `86.3%`
+  - Structural SSA MBA pattern-oracle hits (Pre-`O3` → Post-`O3` residual): `410` → `106`
+  - Structural IR classifiers: `NearestCentroid` `67.5% → 72.5%` (`67.5%` post-`O3`), `kNN-3` `67.5% → 45.0%` (`42.5%` post-`O3`), `GaussianNB` `60.0% → 67.5%` (`70.0%` post-`O3`).
+- **Explicit Limitation:** Despite strong native BB survival (`+86.67%`) and low-overhead selective scheduling (`+4.61%`), `106` residual MBA patterns and `88.0%` literal constant exposure confirm MirageCC should be evaluated strictly as an experimental compiler transformation platform, not an unbreakable anti-reverse-engineering barrier.

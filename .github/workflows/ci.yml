@@ -27,36 +27,49 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install Python & LLVM toolchain
+      - name: Install Python, LLVM toolchain, Z3 & Radare2
         run: |
           sudo apt-get update
           sudo apt-get install -y clang llvm-dev
-          pip install cryptography
+          pip install cryptography z3-solver
+          curl -fsSL https://github.com/radareorg/radare2/releases/download/6.2.6/radare2_6.2.6_amd64.deb -o /tmp/radare2.deb
+          sudo dpkg -i /tmp/radare2.deb || sudo apt-get install -f -y
+          r2 -version
 
-      - name: Run HalfLifeFS unit, subprocess crash, remote resilience & stress tests
+      - name: Run HalfLifeFS unit, crash, resilience, stress, backup drill & API tests
         run: |
           python3 halflife-engine/tests/test_halflife.py
           python3 halflife-engine/tests/test_crash_subprocess.py
           python3 halflife-engine/tests/test_remote_resilience.py
           python3 halflife-engine/tests/test_stress_concurrency.py
-
-      - name: Run Control Center API tests
-        run: python3 backend/test_api.py
+          python3 backend/test_api.py
+          python3 scripts/backup_restore_drill.py
 
       - name: Build MirageCC LLVM pass plugin
         run: |
           cd mirage-engine
           make
 
-      - name: Run MirageCC fuzz, RE workflow, adversarial & baseline tests
+      - name: Run MirageCC fuzz, RE workflow, signed benchmarks & verification
         run: |
           python3 mirage-engine/tests/fuzz_equivalence.py
           python3 mirage-engine/tests/test_mirage.py
-          python3 mirage-engine/analysis/adversarial_eval.py
-          python3 mirage-engine/analysis/deobfuscation_eval.py
-          python3 mirage-engine/analysis/re_workflow_eval.py
-          python3 benchmarks/run_suite.py
+          python3 mirage-engine/analysis/adversarial_eval.py >/dev/null
+          python3 mirage-engine/analysis/deobfuscation_eval.py >/dev/null
+          python3 mirage-engine/analysis/re_workflow_eval.py >/dev/null
+          python3 benchmarks/run_suite.py >/dev/null
+          python3 benchmarks/verify_artifact.py
           python3 scripts/demo.py
+
+      - name: Upload signed benchmark artifacts & updated dashboard
+        uses: actions/upload-artifact@v4
+        with:
+          name: sentinelcore-signed-benchmarks
+          path: |
+            benchmarks/latest_results.json
+            benchmarks/latest_results.manifest.json
+            docs/benchmark-report.md
+            dashboard/benchmarks.json
 
   deploy-pages:
     needs: test-and-benchmark
@@ -68,6 +81,15 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Overlay CI-verified benchmarks onto dashboard
+        uses: actions/download-artifact@v4
+        with:
+          name: sentinelcore-signed-benchmarks
+          path: ci-artifacts
+
+      - name: Sync CI benchmarks JSON for Pages
+        run: cp ci-artifacts/dashboard/benchmarks.json dashboard/benchmarks.json
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

@@ -129,6 +129,35 @@ class AuditLedger:
                 "errors": errors,
             }
 
+    def resync_missing_checkpoints(self) -> dict[str, Any]:
+        """Re-ship committed audit events missing after a remote checkpoint backup rollback."""
+        with self._lock:
+            outbox_res = self.reconcile_checkpoints()
+            if not (self.checkpoint_sink and self._signing_key):
+                return {**outbox_res, "backfilled": 0}
+
+            remote = {int(c["seq"]): c["entry_hash"] for c in self.checkpoint_sink.fetch_all()}
+            rows = self.conn.execute(
+                "SELECT seq, entry_hash, hmac_tag, timestamp FROM audit_events ORDER BY seq ASC"
+            ).fetchall()
+            backfilled = 0
+            for seq, entry_hash, hmac_tag, ts in rows:
+                s_id = int(seq)
+                if s_id in remote:
+                    if remote[s_id] != entry_hash:
+                        raise RuntimeError(f"Remote checkpoint hash mismatch at seq={s_id}")
+                    continue
+                self.checkpoint_sink.append(
+                    {"seq": s_id, "entry_hash": entry_hash, "hmac_tag": hmac_tag, "timestamp": ts}
+                )
+                backfilled += 1
+            return {
+                "flushed": outbox_res["flushed"],
+                "backfilled": backfilled,
+                "pending": self.pending_checkpoint_count(),
+                "errors": outbox_res["errors"],
+            }
+
     def append(
         self,
         event_type: str,

@@ -1,23 +1,23 @@
-# SentinelCore Threat Model & Honest Limitations
+# SentinelCore v0.2 Threat Model & Honest Limitations
 
 SentinelCore follows a strict evidence-first rule: **no security guarantee is claimed without empirical testing and explicit boundary documentation.**
 
 ## HalfLifeFS Threat Model
 ### What it mitigates
-- **Post-expiry data access**: Once a record's DEK is destroyed, retaining the ciphertext blob alone does not allow recovery of plaintext (verified via `verify_deletion()`).
+- **Post-expiry local key access**: Destroying a record's DEK scrubs `wrap_nonce` and `wrapped_dek` in SQLite with `PRAGMA secure_delete = ON` (zeroing freed B-tree pages) and verifies KEK unwrap failure (`InvalidTag`).
 - **Ciphertext or metadata tampering**: AES-256-GCM authentication tags + AAD (`record_id`, `policy_id`) detect bit-flips or record swapping.
-- **Audit log tampering**: Any modification, deletion, or reordering of past audit events breaks the SHA-256 hash chain (`verify_chain()`).
+- **Database-only audit history rewrites**: Audit events are chained via SHA-256, signed with HMAC-SHA256 (`SENTINELCORE_AUDIT_KEY`), and anchored to an external checkpoint log (`audit_checkpoints.jsonl`). Rewriting SQLite rows and recomputing SHA-256 hashes without the audit key fails verification.
+- **Unauthenticated or cross-tenant API access**: All `/api/*` endpoints (except `/api/health`) require Bearer token authentication, RBAC permission checks, organization scoping, strict CORS allowlisting, and server-derived audit actors.
 
-### Known Limitations (Prototype Scope)
-1. **Master KEK & Keystore Snapshots**: If a host-level attacker acquires a full filesystem/VM snapshot taken *before* key destruction (including `.master.key` and `halflife.db`), cryptographic erasure after the snapshot cannot retroactively invalidate the snapshot copy. Production deployments require an external HSM/KMS or ephemeral hardware-backed KEK rotation.
-2. **Python Memory Lifetimes**: `bytearray` buffers are zeroed via `secure_zero()`, but Python immutable `bytes` objects and SQLite page caches may retain transient copies until garbage collection or OS page reuse.
-3. **Userspace Vault vs. Kernel FUSE**: This MVP uses a portable userspace encrypted vault so it runs across Linux, macOS, Docker, and Android/Termux without privileged `/dev/fuse` access. A Linux FUSE adapter is designed as an additive mount layer.
+### Known Limitations (v0.2 Prototype Scope)
+1. **Pre-erasure disk/VM snapshots**: If an attacker captures a full filesystem/VM snapshot *before* key destruction (and also obtains `SENTINELCORE_MASTER_KEY`), cryptographic erasure after the snapshot cannot retroactively invalidate the snapshot copy. Production deployments should use an external KMS/HSM with epoch key rotation.
+2. **Local-dev fallback key**: When `SENTINELCORE_MASTER_KEY` and `SENTINELCORE_KEY_PATH` are unset, HalfLifeFS falls back to a `.master.key` file (`0600`) co-located with the database and flags `co_located_with_db: true` in `key_management_status()`.
+3. **Python memory lifetimes**: `bytearray` buffers are zeroed via `secure_zero()`, but Python immutable `bytes` objects and OS/SQLite caches may retain transient copies until garbage collection or OS page reuse.
 
 ## MirageCC Threat Model
 ### What it mitigates
-- **Naive AST / pattern-matching static signatures**: MBA rewrites and decoy control-flow edges increase IR instruction and branch counts, raising effort for trivial signature scanners.
+- **Naive AST / pattern-matching static signatures**: MBA identities (`add`, `sub`, `xor`) and algebraic opaque predicates expand IR/disassembly instructions and boolean-arithmetic complexity across `-O0`, `-O1`, `-O2`, and `-O3` while preserving exact outputs (tested on randomized programs and 5 benchmark workloads).
 
-### Known Limitations (Prototype Scope)
-1. **Not a cryptographic guarantee**: Code obfuscation raises analysis cost; it does **not** make secrets inside a client binary mathematically unrecoverable against determined dynamic tracing, symbolic execution (e.g., angr/Triton), or human reverse engineering.
-2. **Volatile opaque-predicate cost**: Using a volatile stack seed prevents LLVM's own `-O2` optimizer from folding the opaque predicate, which adds measurable instruction overhead on tiny leaf functions.
-3. **Resilience evaluation**: Automated evaluation against external decompilers (Ghidra headless / LLM decompilation benchmarks) requires installing those external analyzers in CI or a dedicated research environment.
+### Known Limitations (v0.2 Prototype Scope)
+1. **Not a cryptographic guarantee**: Code obfuscation raises reverse-engineering cost; it does **not** make embedded secrets mathematically unrecoverable against determined dynamic tracing, symbolic execution (e.g., angr/Triton), or human reverse engineering.
+2. **Decompiler evaluation**: Full adversarial scoring against external decompilers (Ghidra headless, IDA, LLM decompilers) remains an open research evaluation target beyond local disassembly metrics.

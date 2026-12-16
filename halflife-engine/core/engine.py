@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 import sqlite3
@@ -21,6 +23,7 @@ from encryption.crypto import (
     secure_zero,
     sha256_hex,
 )
+from encryption.key_provider import resolve_key_provider
 from retention.policies import DEFAULT_POLICIES, RetentionPolicy
 
 
@@ -40,23 +43,25 @@ class HalfLifeEngine:
         self.vault_dir = self.base_dir / "vault"
         self.vault_dir.mkdir(parents=True, exist_ok=True)
         self.db_path = self.base_dir / "halflife.db"
-        self.key_path = self.base_dir / ".master.key"
 
-        if master_key is not None:
-            self._kek = master_key
-        elif self.key_path.exists():
-            self._kek = self.key_path.read_bytes()
-        else:
-            self._kek = generate_key()
-            self.key_path.write_bytes(self._kek)
-            try:
-                os.chmod(self.key_path, 0o600)
-            except OSError:
-                pass
+        self.key_provider = resolve_key_provider(self.base_dir, explicit_master_key=master_key)
+        self._kek = self.key_provider.kek
 
         self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        # Ensure SQLite zeros freed B-tree/overflow pages on overwrite/delete.
+        self.conn.execute("PRAGMA secure_delete = ON;")
+        self._secure_delete_enabled = (
+            self.conn.execute("PRAGMA secure_delete;").fetchone()[0] == 1
+        )
         self._init_schema()
-        self.audit = AuditLedger(self.conn)
+
+        cp_env = os.environ.get("SENTINELCORE_CHECKPOINT_PATH")
+        cp_path = Path(cp_env) if cp_env else (self.base_dir / "audit_checkpoints.jsonl")
+        self.audit = AuditLedger(
+            self.conn,
+            signing_key=self.key_provider.audit_signing_key,
+            checkpoint_path=cp_path,
+        )
 
     def _init_schema(self) -> None:
         self.conn.executescript(
@@ -71,6 +76,7 @@ class HalfLifeEngine:
 
             CREATE TABLE IF NOT EXISTS records (
                 record_id TEXT PRIMARY KEY,
+                org_id TEXT NOT NULL DEFAULT 'default',
                 label TEXT NOT NULL,
                 policy_id TEXT NOT NULL,
                 status TEXT NOT NULL,
@@ -94,6 +100,9 @@ class HalfLifeEngine:
             );
             """
         )
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(records)").fetchall()}
+        if "org_id" not in cols:
+            self.conn.execute("ALTER TABLE records ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'")
         for p in DEFAULT_POLICIES.values():
             self.conn.execute(
                 """
@@ -106,6 +115,14 @@ class HalfLifeEngine:
 
     def close(self) -> None:
         self.conn.close()
+
+    def key_management_status(self) -> dict[str, Any]:
+        return {
+            "provider_type": self.key_provider.info.provider_type,
+            "location": self.key_provider.info.location,
+            "co_located_with_db": self.key_provider.info.co_located_with_db,
+            "sqlite_secure_delete": self._secure_delete_enabled,
+        }
 
     def list_policies(self) -> list[dict[str, Any]]:
         rows = self.conn.execute(
@@ -164,6 +181,7 @@ class HalfLifeEngine:
         policy_id: str = "dpdp-consent-30d",
         ttl_override: int | None = None,
         actor: str = "system",
+        org_id: str = "default",
     ) -> dict[str, Any]:
         """Encrypt payload with a fresh per-record DEK and persist wrapped key & ciphertext."""
         policy = self.get_policy(policy_id)
@@ -189,12 +207,13 @@ class HalfLifeEngine:
         self.conn.execute(
             """
             INSERT INTO records (
-                record_id, label, policy_id, status, legal_hold, created_at, expires_at,
+                record_id, org_id, label, policy_id, status, legal_hold, created_at, expires_at,
                 destroyed_at, plaintext_size, ciphertext_size, ciphertext_sha256, blob_nonce, blob_path
-            ) VALUES (?, ?, ?, 'ACTIVE', 0, ?, ?, NULL, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, 'ACTIVE', 0, ?, ?, NULL, ?, ?, ?, ?, ?)
             """,
             (
                 record_id,
+                org_id,
                 label,
                 policy_id,
                 now,
@@ -220,6 +239,7 @@ class HalfLifeEngine:
             record_id,
             actor,
             {
+                "org_id": org_id,
                 "label": label,
                 "policy_id": policy_id,
                 "ttl_seconds": ttl,
@@ -232,7 +252,7 @@ class HalfLifeEngine:
     def get_record(self, record_id: str) -> dict[str, Any]:
         row = self.conn.execute(
             """
-            SELECT r.record_id, r.label, r.policy_id, r.status, r.legal_hold, r.created_at,
+            SELECT r.record_id, r.org_id, r.label, r.policy_id, r.status, r.legal_hold, r.created_at,
                    r.expires_at, r.destroyed_at, r.plaintext_size, r.ciphertext_size,
                    r.ciphertext_sha256, r.blob_path, k.destroyed, k.dek_sha256_prefix
             FROM records r
@@ -246,26 +266,33 @@ class HalfLifeEngine:
         now = time.time()
         return {
             "record_id": row[0],
-            "label": row[1],
-            "policy_id": row[2],
-            "status": row[3],
-            "legal_hold": bool(row[4]),
-            "created_at": row[5],
-            "expires_at": row[6],
-            "ttl_remaining_seconds": max(0.0, round(row[6] - now, 2)),
-            "destroyed_at": row[7],
-            "plaintext_size": row[8],
-            "ciphertext_size": row[9],
-            "ciphertext_sha256": row[10],
-            "blob_path": row[11],
-            "key_destroyed": bool(row[12]),
-            "dek_sha256_prefix": row[13],
+            "org_id": row[1],
+            "label": row[2],
+            "policy_id": row[3],
+            "status": row[4],
+            "legal_hold": bool(row[5]),
+            "created_at": row[6],
+            "expires_at": row[7],
+            "ttl_remaining_seconds": max(0.0, round(row[7] - now, 2)),
+            "destroyed_at": row[8],
+            "plaintext_size": row[9],
+            "ciphertext_size": row[10],
+            "ciphertext_sha256": row[11],
+            "blob_path": row[12],
+            "key_destroyed": bool(row[13]),
+            "dek_sha256_prefix": row[14],
         }
 
-    def list_records(self) -> list[dict[str, Any]]:
-        rows = self.conn.execute(
-            "SELECT record_id FROM records ORDER BY created_at DESC"
-        ).fetchall()
+    def list_records(self, org_id: str | None = None) -> list[dict[str, Any]]:
+        if org_id:
+            rows = self.conn.execute(
+                "SELECT record_id FROM records WHERE org_id = ? ORDER BY created_at DESC",
+                (org_id,),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT record_id FROM records ORDER BY created_at DESC"
+            ).fetchall()
         return [self.get_record(r[0]) for r in rows]
 
     def read_record(self, record_id: str, actor: str = "system") -> bytes:
@@ -334,7 +361,6 @@ class HalfLifeEngine:
             return self.verify_deletion(record_id, actor=actor)
 
         now = time.time()
-        # Overwrite keystore row with zeroed/null key material before marking destroyed.
         self.conn.execute(
             """
             UPDATE keystore
@@ -386,46 +412,47 @@ class HalfLifeEngine:
         return erased
 
     def verify_deletion(self, record_id: str, actor: str = "verifier") -> dict[str, Any]:
-        """Prove cryptographic erasure by verifying key absence and failed decryption."""
+        """Verify local keystore erasure, KEK unwrap failure, and SQLite secure_delete."""
         rec = self.get_record(record_id)
         krow = self.conn.execute(
             "SELECT wrap_nonce, wrapped_dek, destroyed FROM keystore WHERE record_id = ?",
             (record_id,),
         ).fetchone()
         rrow = self.conn.execute(
-            "SELECT policy_id, blob_nonce, blob_path FROM records WHERE record_id = ?",
+            "SELECT policy_id, blob_path FROM records WHERE record_id = ?",
             (record_id,),
         ).fetchone()
-        policy_id, blob_nonce, blob_path = rrow
+        policy_id, blob_path = rrow
         aad = self._aad(record_id, policy_id)
         wrap_nonce, wrapped_dek, destroyed_flag = krow
 
-        unwrap_failed = False
+        keystore_scrubbed = (
+            bool(destroyed_flag)
+            and wrap_nonce == b"\x00" * 12
+            and wrapped_dek == b"\x00" * (KEY_SIZE_BYTES + 16)
+        )
+
+        kek_unwrap_rejected = False
         try:
             _ = decrypt_bytes(self._kek, wrap_nonce, wrapped_dek, aad=aad)
         except (InvalidTag, ValueError):
-            unwrap_failed = True
+            kek_unwrap_rejected = True
 
-        # Also prove a random/zero key cannot decrypt the retained ciphertext blob.
-        ciphertext_unreadable = True
         blob_exists = Path(blob_path).exists()
-        if blob_exists:
-            ct = Path(blob_path).read_bytes()
-            try:
-                decrypt_bytes(b"\x00" * KEY_SIZE_BYTES, blob_nonce, ct, aad=aad)
-                ciphertext_unreadable = False
-            except InvalidTag:
-                ciphertext_unreadable = True
-
-        verified = bool(destroyed_flag) and unwrap_failed and ciphertext_unreadable
+        verified = keystore_scrubbed and kek_unwrap_rejected and self._secure_delete_enabled
         result = {
             "record_id": record_id,
             "verified": verified,
-            "key_destroyed_flag": bool(destroyed_flag),
-            "unwrap_failed": unwrap_failed,
+            "keystore_scrubbed": keystore_scrubbed,
+            "kek_unwrap_rejected": kek_unwrap_rejected,
+            "sqlite_secure_delete": self._secure_delete_enabled,
+            "key_provider": self.key_provider.info.provider_type,
             "ciphertext_present": blob_exists,
-            "ciphertext_unrecoverable": ciphertext_unreadable,
             "ciphertext_sha256": rec["ciphertext_sha256"],
+            "scope_note": (
+                "Proves local keystore DEK scrubbing, KEK unwrapping failure, and SQLite secure_delete. "
+                "Does not invalidate pre-erasure host/VM snapshots without external KMS."
+            ),
         }
         self.audit.append("DELETION_VERIFIED", record_id, actor, result)
         return result
@@ -454,9 +481,9 @@ class HalfLifeEngine:
         self.audit.append("CRASH_RECOVERY_AUDIT", None, actor, report)
         return report
 
-    def generate_audit_report(self) -> dict[str, Any]:
+    def generate_audit_report(self, org_id: str | None = None) -> dict[str, Any]:
         """Return a structured deletion & integrity audit report."""
-        records = self.list_records()
+        records = self.list_records(org_id=org_id)
         chain_status = self.audit.verify_chain()
         active = [r for r in records if r["status"] == "ACTIVE"]
         erased = [r for r in records if r["status"] == "ERASED"]
@@ -466,6 +493,7 @@ class HalfLifeEngine:
         overhead_bytes = total_cipher - total_plain
         return {
             "summary": {
+                "org_id": org_id or "all",
                 "total_records": len(records),
                 "active_records": len(active),
                 "erased_records": len(erased),
@@ -473,8 +501,48 @@ class HalfLifeEngine:
                 "total_plaintext_bytes": total_plain,
                 "total_ciphertext_bytes": total_cipher,
                 "encryption_overhead_bytes": overhead_bytes,
+                "key_management": self.key_management_status(),
                 "audit_chain": chain_status,
             },
             "records": records,
-            "recent_events": self.audit.list_events(limit=25),
+            "recent_events": self.audit.list_events(limit=50),
         }
+
+    def export_audit_report(self, fmt: str = "json", org_id: str | None = None) -> tuple[str, str]:
+        """Export audit report as (content, content_type) in json, csv, or markdown."""
+        report = self.generate_audit_report(org_id=org_id)
+        fmt_lower = fmt.lower()
+        if fmt_lower == "json":
+            return json.dumps(report, indent=2), "application/json; charset=utf-8"
+        if fmt_lower == "csv":
+            buf = io.StringIO()
+            writer = csv.writer(buf)
+            writer.writerow(
+                ["record_id", "org_id", "label", "policy_id", "status", "legal_hold", "key_destroyed", "ciphertext_sha256"]
+            )
+            for r in report["records"]:
+                writer.writerow([
+                    r["record_id"], r["org_id"], r["label"], r["policy_id"],
+                    r["status"], r["legal_hold"], r["key_destroyed"], r["ciphertext_sha256"],
+                ])
+            return buf.getvalue(), "text/csv; charset=utf-8"
+        if fmt_lower in ("md", "markdown"):
+            s = report["summary"]
+            lines = [
+                "# SentinelCore HalfLifeFS Audit Report",
+                "",
+                f"- **Organization:** `{s['org_id']}`",
+                f"- **Total Records:** {s['total_records']} (Active: {s['active_records']}, Erased: {s['erased_records']}, Legal Hold: {s['legal_hold_records']})",
+                f"- **Audit Chain Valid:** `{s['audit_chain']['valid']}` (HMAC verified: `{s['audit_chain'].get('hmac_verified')}`)",
+                f"- **Key Provider:** `{s['key_management']['provider_type']}` (co-located with DB: `{s['key_management']['co_located_with_db']}`)",
+                "",
+                "## Records",
+                "| Record ID | Org | Label | Policy | Status | Key Destroyed | Ciphertext SHA-256 |",
+                "|---|---|---|---|---|---|---|",
+            ]
+            for r in report["records"]:
+                lines.append(
+                    f"| `{r['record_id']}` | `{r['org_id']}` | {r['label']} | `{r['policy_id']}` | {r['status']} | {r['key_destroyed']} | `{r['ciphertext_sha256'][:16]}...` |"
+                )
+            return "\n".join(lines) + "\n", "text/markdown; charset=utf-8"
+        raise ValueError(f"Unsupported report format: {fmt}")

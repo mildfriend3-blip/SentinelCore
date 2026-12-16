@@ -1,4 +1,4 @@
-"""SentinelCore Control Center API Server (stdlib HTTP + HalfLifeFS + MirageCC)."""
+"""SentinelCore Control Center API Server (Auth + RBAC + Strict CORS + HalfLifeFS + MirageCC)."""
 
 from __future__ import annotations
 
@@ -17,13 +17,17 @@ if str(ROOT / "halflife-engine") not in sys.path:
     sys.path.insert(0, str(ROOT / "halflife-engine"))
 if str(ROOT / "benchmarks") not in sys.path:
     sys.path.insert(0, str(ROOT / "benchmarks"))
+if str(ROOT / "backend") not in sys.path:
+    sys.path.insert(0, str(ROOT / "backend"))
 
+from auth import AuthStore, Principal
 from core.engine import HalfLifeEngine, LegalHoldActiveError, RecordExpiredError
 from run_suite import run_full_suite
 
 DASHBOARD_DIR = ROOT / "dashboard"
 DATA_DIR = Path(os.environ.get("SENTINELCORE_DATA_DIR", str(ROOT / "data")))
 ENGINE = HalfLifeEngine(DATA_DIR)
+AUTH = AuthStore(ENGINE.conn)
 
 MIME_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -34,23 +38,38 @@ MIME_TYPES = {
 }
 
 
+def allowed_cors_origins() -> set[str]:
+    raw = os.environ.get("SENTINELCORE_CORS_ORIGINS", "http://127.0.0.1:8080,http://localhost:8080")
+    return {o.strip() for o in raw.split(",") if o.strip()}
+
+
 class SentinelHandler(BaseHTTPRequestHandler):
-    server_version = "SentinelCore/0.1"
+    server_version = "SentinelCore/0.2"
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         if os.environ.get("SENTINELCORE_QUIET") != "1":
             super().log_message(format, *args)
 
+    def _cors_headers(self) -> None:
+        origin = self.headers.get("Origin")
+        if origin and origin in allowed_cors_origins():
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+
+    def _send_raw(self, body: bytes, content_type: str, status: int = 200) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self._cors_headers()
+        self.end_headers()
+        self.wfile.write(body)
+
     def _send_json(self, payload: Any, status: int = 200) -> None:
         raw = json.dumps(payload, indent=2).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.end_headers()
-        self.wfile.write(raw)
+        self._send_raw(raw, "application/json; charset=utf-8", status=status)
 
     def _read_json_body(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length", "0"))
@@ -58,6 +77,32 @@ class SentinelHandler(BaseHTTPRequestHandler):
             return {}
         raw = self.rfile.read(length)
         return json.loads(raw.decode("utf-8"))
+
+    def _authenticate(self) -> Principal | None:
+        auth_header = self.headers.get("Authorization", "")
+        token = None
+        if auth_header.lower().startswith("bearer "):
+            token = auth_header[7:].strip()
+        principal = AUTH.authenticate(token)
+        if not principal:
+            self._send_json({"error": "Authentication required", "code": "UNAUTHORIZED"}, status=401)
+            return None
+        return principal
+
+    def _require_perm(self, principal: Principal, perm: str) -> bool:
+        if not principal.has_permission(perm):
+            self._send_json(
+                {"error": f"Role '{principal.role}' lacks permission '{perm}'", "code": "FORBIDDEN"},
+                status=403,
+            )
+            return False
+        return True
+
+    def _check_org_access(self, principal: Principal, record: dict[str, Any]) -> bool:
+        if principal.role != "admin" and record["org_id"] != principal.org_id:
+            self._send_json({"error": "Cross-organization access denied", "code": "FORBIDDEN"}, status=403)
+            return False
+        return True
 
     def do_OPTIONS(self) -> None:  # noqa: N802
         self._send_json({"ok": True}, status=200)
@@ -68,30 +113,48 @@ class SentinelHandler(BaseHTTPRequestHandler):
         if not str(target).startswith(str(DASHBOARD_DIR.resolve())) or not target.is_file():
             self._send_json({"error": "Not found"}, status=404)
             return
-        data = target.read_bytes()
         ctype = MIME_TYPES.get(target.suffix, "application/octet-stream")
-        self.send_response(200)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        self._send_raw(target.read_bytes(), ctype, status=200)
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        query = urllib.parse.parse_qs(parsed.query)
 
         if not path.startswith("/api/"):
             self._serve_static(path)
             return
 
+        if path == "/api/health":
+            self._send_json({"status": "ok", "version": "0.2.0", "auth_required": True})
+            return
+
+        principal = self._authenticate()
+        if not principal:
+            return
+
         try:
-            if path == "/api/health":
-                self._send_json({"status": "ok", "service": "SentinelCore Control Center"})
+            if path == "/api/whoami":
+                self._send_json(
+                    {
+                        "username": principal.username,
+                        "org_id": principal.org_id,
+                        "role": principal.role,
+                        "key_management": ENGINE.key_management_status(),
+                    }
+                )
             elif path == "/api/policies":
+                if not self._require_perm(principal, "policies:list"):
+                    return
                 self._send_json({"policies": ENGINE.list_policies()})
             elif path == "/api/records":
-                self._send_json({"records": ENGINE.list_records()})
+                if not self._require_perm(principal, "records:list"):
+                    return
+                org_filter = None if principal.role == "admin" else principal.org_id
+                self._send_json({"records": ENGINE.list_records(org_id=org_filter)})
             elif path == "/api/audit":
+                if not self._require_perm(principal, "audit:read"):
+                    return
                 self._send_json(
                     {
                         "events": ENGINE.audit.list_events(limit=50),
@@ -99,13 +162,24 @@ class SentinelHandler(BaseHTTPRequestHandler):
                     }
                 )
             elif path == "/api/report":
-                self._send_json(ENGINE.generate_audit_report())
+                if not self._require_perm(principal, "report:export"):
+                    return
+                fmt = query.get("format", ["json"])[0]
+                org_filter = None if principal.role == "admin" else principal.org_id
+                body_text, ctype = ENGINE.export_audit_report(fmt=fmt, org_id=org_filter)
+                self._send_raw(body_text.encode("utf-8"), ctype, status=200)
             elif path == "/api/benchmarks":
+                if not self._require_perm(principal, "benchmarks:view"):
+                    return
                 results_file = ROOT / "benchmarks" / "latest_results.json"
                 if results_file.exists():
                     self._send_json(json.loads(results_file.read_text()))
                 else:
-                    self._send_json(run_full_suite(write_output=True))
+                    self._send_json({"samples": [], "note": "Run POST /api/benchmarks/run as admin"})
+            elif path == "/api/users":
+                if not self._require_perm(principal, "users:manage"):
+                    return
+                self._send_json({"users": AUTH.list_users()})
             else:
                 self._send_json({"error": "Unknown API endpoint"}, status=404)
         except Exception as exc:  # noqa: BLE001
@@ -113,14 +187,41 @@ class SentinelHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         path = urllib.parse.urlparse(self.path).path
+        principal = self._authenticate()
+        if not principal:
+            return
+
         try:
             body = self._read_json_body()
+            actor = principal.actor_id  # Server-derived, never client-spoofed
+
+            if path == "/api/users":
+                if not self._require_perm(principal, "users:manage"):
+                    return
+                created = AUTH.create_user(
+                    username=str(body.get("username", "")),
+                    org_id=str(body.get("org_id", "default")),
+                    role=str(body.get("role", "reader")),
+                )
+                ENGINE.audit.append(
+                    "USER_PROVISIONED",
+                    None,
+                    actor,
+                    {"target_user": created["username"], "org_id": created["org_id"], "role": created["role"]},
+                )
+                self._send_json({"user": created}, status=HTTPStatus.CREATED)
+                return
 
             if path == "/api/records":
+                if not self._require_perm(principal, "records:create"):
+                    return
                 label = str(body.get("label", "untitled-record"))
                 policy_id = str(body.get("policy_id", "ephemeral-10s"))
-                actor = str(body.get("actor", "dashboard-user"))
                 ttl_override = body.get("ttl_override")
+                req_org = str(body.get("org_id", principal.org_id))
+                if principal.role != "admin" and req_org != principal.org_id:
+                    self._send_json({"error": "Cannot create record in another org", "code": "FORBIDDEN"}, status=403)
+                    return
                 if "content_b64" in body:
                     data = base64.b64decode(body["content_b64"])
                 else:
@@ -131,25 +232,40 @@ class SentinelHandler(BaseHTTPRequestHandler):
                     policy_id=policy_id,
                     ttl_override=int(ttl_override) if ttl_override is not None else None,
                     actor=actor,
+                    org_id=req_org,
                 )
                 self._send_json({"record": rec}, status=HTTPStatus.CREATED)
                 return
 
             if path == "/api/expire":
-                erased = ENGINE.expire_due_records(actor=str(body.get("actor", "dashboard-user")))
+                if not self._require_perm(principal, "records:expire"):
+                    return
+                erased = ENGINE.expire_due_records(actor=actor)
                 self._send_json({"erased": erased, "count": len(erased)})
                 return
 
+            if path == "/api/recovery":
+                if not self._require_perm(principal, "recovery:audit"):
+                    return
+                self._send_json({"recovery": ENGINE.audit_crash_recovery(actor=actor)})
+                return
+
             if path == "/api/benchmarks/run":
+                if not self._require_perm(principal, "benchmarks:run"):
+                    return
                 self._send_json(run_full_suite(write_output=True))
                 return
 
             parts = [p for p in path.split("/") if p]
             if len(parts) == 4 and parts[0] == "api" and parts[1] == "records":
                 record_id, action = parts[2], parts[3]
-                actor = str(body.get("actor", "dashboard-user"))
+                rec = ENGINE.get_record(record_id)
+                if not self._check_org_access(principal, rec):
+                    return
 
                 if action == "read":
+                    if not self._require_perm(principal, "records:read"):
+                        return
                     pt = ENGINE.read_record(record_id, actor=actor)
                     self._send_json(
                         {
@@ -160,11 +276,15 @@ class SentinelHandler(BaseHTTPRequestHandler):
                     )
                     return
                 if action == "hold":
+                    if not self._require_perm(principal, "records:hold"):
+                        return
                     hold = bool(body.get("hold", True))
-                    rec = ENGINE.set_legal_hold(record_id, hold=hold, actor=actor)
-                    self._send_json({"record": rec})
+                    updated = ENGINE.set_legal_hold(record_id, hold=hold, actor=actor)
+                    self._send_json({"record": updated})
                     return
                 if action == "destroy":
+                    if not self._require_perm(principal, "records:destroy"):
+                        return
                     res = ENGINE.destroy_record_key(
                         record_id,
                         reason=str(body.get("reason", "manual_erasure")),
@@ -173,6 +293,8 @@ class SentinelHandler(BaseHTTPRequestHandler):
                     self._send_json({"verification": res})
                     return
                 if action == "verify":
+                    if not self._require_perm(principal, "records:verify"):
+                        return
                     res = ENGINE.verify_deletion(record_id, actor=actor)
                     self._send_json({"verification": res})
                     return
@@ -192,7 +314,10 @@ def main() -> None:
     host = os.environ.get("SENTINELCORE_HOST", "127.0.0.1")
     port = int(os.environ.get("SENTINELCORE_PORT", "8080"))
     server = ThreadingHTTPServer((host, port), SentinelHandler)
-    print(f"SentinelCore Control Center listening on http://{host}:{port}")
+    print(f"SentinelCore Control Center v0.2 listening on http://{host}:{port}")
+    if AUTH.bootstrap_admin_token:
+        print(f"[Auth] Admin Bearer token: {AUTH.bootstrap_admin_token}")
+    print(f"[Security] Allowed CORS origins: {sorted(allowed_cors_origins())}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -1,0 +1,116 @@
+"""Externalized Master Key Management (KeyProvider) for HalfLifeFS."""
+
+from __future__ import annotations
+
+import base64
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+from encryption.crypto import KEY_SIZE_BYTES, generate_key
+
+
+def _parse_key_material(raw: str) -> bytes:
+    cleaned = raw.strip()
+    if len(cleaned) == 64:
+        try:
+            key = bytes.fromhex(cleaned)
+            if len(key) == KEY_SIZE_BYTES:
+                return key
+        except ValueError:
+            pass
+    decoded = base64.b64decode(cleaned)
+    if len(decoded) != KEY_SIZE_BYTES:
+        raise ValueError(f"Master key must decode to {KEY_SIZE_BYTES} bytes")
+    return decoded
+
+
+@dataclass
+class KeyProviderInfo:
+    provider_type: str
+    location: str
+    co_located_with_db: bool
+
+
+class KeyProvider:
+    """Provides the Key Encryption Key (KEK) and derived subkeys."""
+
+    def __init__(self, master_key: bytes, info: KeyProviderInfo) -> None:
+        if len(master_key) != KEY_SIZE_BYTES:
+            raise ValueError(f"Expected {KEY_SIZE_BYTES}-byte master key")
+        self._master_key = master_key
+        self.info = info
+
+    def derive_subkey(self, purpose: str, context: bytes = b"") -> bytes:
+        hkdf = HKDF(
+            algorithm=hashes.SHA256(),
+            length=KEY_SIZE_BYTES,
+            salt=b"sentinelcore:hkdf:v2",
+            info=purpose.encode("utf-8") + b":" + context,
+        )
+        return hkdf.derive(self._master_key)
+
+    @property
+    def kek(self) -> bytes:
+        return self.derive_subkey("kek", b"primary")
+
+    @property
+    def audit_signing_key(self) -> bytes:
+        env_audit = os.environ.get("SENTINELCORE_AUDIT_KEY")
+        if env_audit:
+            return _parse_key_material(env_audit)
+        return self.derive_subkey("audit-hmac", b"checkpoints")
+
+
+def resolve_key_provider(base_dir: Path, explicit_master_key: bytes | None = None) -> KeyProvider:
+    """Resolve KEK from explicit param, SENTINELCORE_MASTER_KEY, SENTINELCORE_KEY_PATH, or local dev file."""
+    if explicit_master_key is not None:
+        return KeyProvider(
+            explicit_master_key,
+            KeyProviderInfo("explicit-memory", "in-memory", co_located_with_db=False),
+        )
+
+    env_key = os.environ.get("SENTINELCORE_MASTER_KEY")
+    if env_key:
+        return KeyProvider(
+            _parse_key_material(env_key),
+            KeyProviderInfo("env", "SENTINELCORE_MASTER_KEY", co_located_with_db=False),
+        )
+
+    ext_path_str = os.environ.get("SENTINELCORE_KEY_PATH")
+    if ext_path_str:
+        ext_path = Path(ext_path_str).expanduser().resolve()
+        ext_path.parent.mkdir(parents=True, exist_ok=True)
+        if ext_path.exists():
+            key = ext_path.read_bytes()
+        else:
+            key = generate_key()
+            ext_path.write_bytes(key)
+            try:
+                os.chmod(ext_path, 0o600)
+            except OSError:
+                pass
+        co_located = ext_path.parent == base_dir.resolve()
+        return KeyProvider(
+            key,
+            KeyProviderInfo("external-file", str(ext_path), co_located_with_db=co_located),
+        )
+
+    # Local dev fallback (explicitly flagged in security status)
+    dev_key_path = base_dir / ".master.key"
+    if dev_key_path.exists():
+        key = dev_key_path.read_bytes()
+    else:
+        key = generate_key()
+        dev_key_path.write_bytes(key)
+        try:
+            os.chmod(dev_key_path, 0o600)
+        except OSError:
+            pass
+    return KeyProvider(
+        key,
+        KeyProviderInfo("local-dev-file", str(dev_key_path), co_located_with_db=True),
+    )

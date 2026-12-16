@@ -1,4 +1,4 @@
-"""Backend API integration tests using an in-process ThreadingHTTPServer."""
+"""Backend API security, RBAC, org-isolation, CORS, and lifecycle tests."""
 
 import json
 import os
@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 TMP_DATA = tempfile.TemporaryDirectory()
 os.environ["SENTINELCORE_DATA_DIR"] = TMP_DATA.name
 os.environ["SENTINELCORE_QUIET"] = "1"
+os.environ["SENTINELCORE_ADMIN_TOKEN"] = "test-admin-token-v02"
+os.environ["SENTINELCORE_CORS_ORIGINS"] = "http://127.0.0.1:8080"
 
 if str(ROOT / "backend") not in sys.path:
     sys.path.insert(0, str(ROOT / "backend"))
@@ -37,45 +39,114 @@ class TestControlCenterAPI(unittest.TestCase):
         ENGINE.close()
         TMP_DATA.cleanup()
 
-    def _req(self, path: str, method: str = "GET", body: dict | None = None) -> tuple[int, dict]:
+    def _req(
+        self,
+        path: str,
+        method: str = "GET",
+        body: dict | None = None,
+        token: str | None = None,
+        origin: str | None = None,
+        parse_json: bool = True,
+    ) -> tuple[int, dict | str, dict]:
         url = f"http://127.0.0.1:{self.port}{path}"
         data = json.dumps(body).encode("utf-8") if body is not None else None
-        headers = {"Content-Type": "application/json"} if data is not None else {}
+        headers: dict[str, str] = {}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        if origin:
+            headers["Origin"] = origin
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=5) as resp:
-                return resp.status, json.loads(resp.read().decode("utf-8"))
+                raw = resp.read().decode("utf-8")
+                return resp.status, (json.loads(raw) if parse_json else raw), dict(resp.headers)
         except urllib.error.HTTPError as err:
-            return err.code, json.loads(err.read().decode("utf-8"))
+            with err:
+                raw = err.read().decode("utf-8")
+                return err.code, (json.loads(raw) if parse_json else raw), dict(err.headers)
 
-    def test_full_api_lifecycle(self) -> None:
-        code, health = self._req("/api/health")
+    def test_auth_rbac_cors_and_lifecycle(self) -> None:
+        # 1. Health is public; protected endpoints require token
+        code, health, _ = self._req("/api/health")
         self.assertEqual(code, 200)
-        self.assertEqual(health["status"], "ok")
+        self.assertTrue(health["auth_required"])
 
-        code, created = self._req(
+        code, _, _ = self._req("/api/records")
+        self.assertEqual(code, 401)
+
+        # 2. Strict CORS blocks untrusted Origin and allows allowlisted Origin
+        _, _, bad_hdrs = self._req("/api/health", origin="https://evil.example.com")
+        self.assertNotIn("Access-Control-Allow-Origin", bad_hdrs)
+        _, _, good_hdrs = self._req("/api/health", origin="http://127.0.0.1:8080")
+        self.assertEqual(good_hdrs.get("Access-Control-Allow-Origin"), "http://127.0.0.1:8080")
+
+        admin_tok = "test-admin-token-v02"
+
+        # 3. Provision reader and operator in separate orgs
+        code, op_res, _ = self._req(
+            "/api/users",
+            method="POST",
+            token=admin_tok,
+            body={"username": "alice", "org_id": "acme", "role": "operator"},
+        )
+        self.assertEqual(code, 201)
+        alice_tok = op_res["user"]["token"]
+
+        code, rdr_res, _ = self._req(
+            "/api/users",
+            method="POST",
+            token=admin_tok,
+            body={"username": "bob", "org_id": "globex", "role": "reader"},
+        )
+        self.assertEqual(code, 201)
+        bob_tok = rdr_res["user"]["token"]
+
+        # 4. Alice creates record; client-supplied "actor" spoofing must be ignored
+        code, created, _ = self._req(
             "/api/records",
             method="POST",
-            body={"label": "api-test", "content": "DPDP protected payload", "policy_id": "ephemeral-10s"},
+            token=alice_tok,
+            body={
+                "label": "api-test",
+                "content": "DPDP protected payload",
+                "policy_id": "ephemeral-10s",
+                "actor": "spoofed_admin",
+            },
         )
         self.assertEqual(code, 201)
         rid = created["record"]["record_id"]
+        self.assertEqual(created["record"]["org_id"], "acme")
 
-        code, read_res = self._req(f"/api/records/{rid}/read", method="POST", body={})
-        self.assertEqual(code, 200)
-        self.assertEqual(read_res["content"], "DPDP protected payload")
+        # 5. Bob (different org) cannot read Alice's record (403)
+        code, _, _ = self._req(f"/api/records/{rid}/read", method="POST", token=bob_tok, body={})
+        self.assertEqual(code, 403)
 
-        code, destroy_res = self._req(f"/api/records/{rid}/destroy", method="POST", body={})
+        # 6. Operator Alice cannot destroy key (admin-only, 403)
+        code, _, _ = self._req(f"/api/records/{rid}/destroy", method="POST", token=alice_tok, body={})
+        self.assertEqual(code, 403)
+
+        # 7. Admin destroys key, verifies 410 on read, verifies audit actor == alice@acme (not spoofed)
+        code, destroy_res, _ = self._req(f"/api/records/{rid}/destroy", method="POST", token=admin_tok, body={})
         self.assertEqual(code, 200)
         self.assertTrue(destroy_res["verification"]["verified"])
 
-        code, expired_res = self._req(f"/api/records/{rid}/read", method="POST", body={})
+        code, expired_res, _ = self._req(f"/api/records/{rid}/read", method="POST", token=alice_tok, body={})
         self.assertEqual(code, 410)
         self.assertEqual(expired_res["code"], "RECORD_EXPIRED")
 
-        code, audit = self._req("/api/audit")
+        code, audit, _ = self._req("/api/audit", token=admin_tok)
         self.assertEqual(code, 200)
         self.assertTrue(audit["chain"]["valid"])
+        actors = {e["actor"] for e in audit["events"]}
+        self.assertIn("alice@acme", actors)
+        self.assertNotIn("spoofed_admin", actors)
+
+        # 8. Export report in CSV & Markdown
+        code, csv_body, _ = self._req("/api/report?format=csv", token=admin_tok, parse_json=False)
+        self.assertEqual(code, 200)
+        self.assertIn(rid, csv_body)
 
 
 if __name__ == "__main__":

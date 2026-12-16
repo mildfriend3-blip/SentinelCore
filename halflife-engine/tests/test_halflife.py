@@ -1,5 +1,8 @@
-"""Unit tests for HalfLifeFS cryptographic retention & erasure verification."""
+"""Unit tests for HalfLifeFS cryptographic retention, key provider & audit hardening."""
 
+import hashlib
+import json
+import os
 import sys
 import tempfile
 import time
@@ -33,24 +36,56 @@ class TestHalfLifeEngine(unittest.TestCase):
         with self.assertRaises(InvalidTag):
             decrypt_bytes(key, blob.nonce, blob.ciphertext, aad=b"wrong-aad")
 
+    def test_env_key_provider_avoids_colocated_master_key(self) -> None:
+        key_hex = generate_key().hex()
+        with tempfile.TemporaryDirectory() as env_tmp:
+            old_val = os.environ.get("SENTINELCORE_MASTER_KEY")
+            os.environ["SENTINELCORE_MASTER_KEY"] = key_hex
+            try:
+                eng = HalfLifeEngine(env_tmp)
+                status = eng.key_management_status()
+                self.assertEqual(status["provider_type"], "env")
+                self.assertFalse(status["co_located_with_db"])
+                self.assertTrue(status["sqlite_secure_delete"])
+                self.assertFalse((Path(env_tmp) / ".master.key").exists())
+                eng.close()
+            finally:
+                if old_val is None:
+                    os.environ.pop("SENTINELCORE_MASTER_KEY", None)
+                else:
+                    os.environ["SENTINELCORE_MASTER_KEY"] = old_val
+
     def test_record_lifecycle_and_cryptographic_erasure(self) -> None:
         payload = b"sensitive customer record #42"
-        rec = self.engine.create_record("customer-42", payload, policy_id="ephemeral-10s", actor="pytest")
+        rec = self.engine.create_record("customer-42", payload, policy_id="ephemeral-10s", actor="pytest", org_id="org-alpha")
         rid = rec["record_id"]
 
         self.assertEqual(self.engine.read_record(rid, actor="pytest"), payload)
 
+        # Capture pre-erasure wrapped DEK to confirm keystore no longer contains it post-erasure
+        pre_row = self.engine.conn.execute(
+            "SELECT wrap_nonce, wrapped_dek FROM keystore WHERE record_id = ?", (rid,)
+        ).fetchone()
+
         verification = self.engine.destroy_record_key(rid, reason="user_erasure_request", actor="pytest")
         self.assertTrue(verification["verified"])
-        self.assertTrue(verification["unwrap_failed"])
+        self.assertTrue(verification["keystore_scrubbed"])
+        self.assertTrue(verification["kek_unwrap_rejected"])
+        self.assertTrue(verification["sqlite_secure_delete"])
         self.assertTrue(verification["ciphertext_present"])
-        self.assertTrue(verification["ciphertext_unrecoverable"])
+
+        post_row = self.engine.conn.execute(
+            "SELECT wrap_nonce, wrapped_dek FROM keystore WHERE record_id = ?", (rid,)
+        ).fetchone()
+        self.assertNotEqual(post_row[0], pre_row[0])
+        self.assertNotEqual(post_row[1], pre_row[1])
 
         with self.assertRaises(RecordExpiredError):
             self.engine.read_record(rid)
 
         chain = self.engine.audit.verify_chain()
         self.assertTrue(chain["valid"])
+        self.assertTrue(chain["hmac_verified"])
         self.assertGreaterEqual(chain["checked_events"], 4)
 
     def test_ttl_expiry_and_legal_hold(self) -> None:
@@ -70,33 +105,50 @@ class TestHalfLifeEngine(unittest.TestCase):
         with self.assertRaises(LegalHoldActiveError):
             self.engine.destroy_record_key(r2["record_id"])
 
-        # Release hold and confirm expiry sweep cleans it up.
         self.engine.set_legal_hold(r2["record_id"], False, actor="legal")
         erased2 = self.engine.expire_due_records()
         self.assertIn(r2["record_id"], {e["record_id"] for e in erased2})
 
-    def test_audit_chain_detects_tampering(self) -> None:
+    def test_audit_chain_detects_single_edit_and_full_db_rewrite(self) -> None:
         self.engine.create_record("tamper-target", b"hello")
         self.assertTrue(self.engine.audit.verify_chain()["valid"])
 
-        # Tamper directly with an audit row in SQLite.
-        self.engine.conn.execute("UPDATE audit_events SET actor = 'evil_attacker' WHERE seq = 1")
+        # Recompute SHA-256 hash chain as if an attacker rewrote the entire SQLite DB
+        row = self.engine.conn.execute(
+            "SELECT seq, timestamp, event_type, record_id, details_json, prev_hash FROM audit_events WHERE seq = 1"
+        ).fetchone()
+        forged_body = {
+            "timestamp": row[1],
+            "event_type": row[2],
+            "record_id": row[3],
+            "actor": "evil_attacker",
+            "details": json.loads(row[4]),
+            "prev_hash": row[5],
+        }
+        forged_hash = hashlib.sha256(
+            json.dumps(forged_body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        self.engine.conn.execute(
+            "UPDATE audit_events SET actor = 'evil_attacker', entry_hash = ? WHERE seq = 1",
+            (forged_hash,),
+        )
         self.engine.conn.commit()
         check = self.engine.audit.verify_chain()
         self.assertFalse(check["valid"])
         self.assertEqual(check["broken_at_seq"], 1)
 
-    def test_crash_recovery_audit_detects_orphaned_and_missing_blobs(self) -> None:
-        rec = self.engine.create_record("crash-target", b"important-bytes")
-        healthy = self.engine.audit_crash_recovery()
-        self.assertTrue(healthy["healthy"])
+    def test_crash_recovery_and_report_exports(self) -> None:
+        rec = self.engine.create_record("crash-target", b"important-bytes", org_id="org-beta")
+        self.assertTrue(self.engine.audit_crash_recovery()["healthy"])
 
-        # Simulate orphan ciphertext blob left behind by an interrupted write
+        for fmt, expected_ct in [("json", "application/json"), ("csv", "text/csv"), ("markdown", "text/markdown")]:
+            body, ctype = self.engine.export_audit_report(fmt=fmt, org_id="org-beta")
+            self.assertIn(expected_ct, ctype)
+            self.assertIn(rec["record_id"], body)
+
         orphan = Path(self.tmp.name) / "vault" / "rec_orphan999.bin"
         orphan.write_bytes(b"stale-ciphertext")
-        # Simulate missing active ciphertext blob
         Path(rec["blob_path"]).unlink()
-
         recovery = self.engine.audit_crash_recovery()
         self.assertFalse(recovery["healthy"])
         self.assertIn("rec_orphan999.bin", recovery["orphaned_blobs"])

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SentinelCore — Control Center</title>
+  <title>SentinelCore v0.2 — Control Center</title>
   <style>
     :root {
       --bg: #0b101b;
@@ -28,9 +28,9 @@
     }
     header {
       border-bottom: 1px solid var(--border);
-      background: rgba(18, 26, 43, 0.9);
+      background: rgba(18, 26, 43, 0.92);
       backdrop-filter: blur(8px);
-      padding: 16px 24px;
+      padding: 14px 24px;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
@@ -52,8 +52,8 @@
     }
     .badge.ok { border-color: rgba(34,197,94,.4); color: var(--green); }
     .badge.warn { border-color: rgba(245,158,11,.4); color: var(--amber); }
-    main { max-width: 1220px; margin: 0 auto; padding: 24px; display: grid; gap: 20px; }
-    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+    main { max-width: 1240px; margin: 0 auto; padding: 24px; display: grid; gap: 20px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; }
     .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; }
     .card {
       background: var(--panel);
@@ -61,16 +61,16 @@
       border-radius: 12px;
       padding: 18px;
     }
-    .card h2, .card h3 { margin: 0 0 12px; font-size: 16px; letter-spacing: .01em; }
-    .kpi-val { font-size: 28px; font-weight: 700; font-family: var(--mono); }
-    .kpi-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+    .card h2 { margin: 0 0 12px; font-size: 16px; }
+    .kpi-val { font-size: 26px; font-weight: 700; font-family: var(--mono); }
+    .kpi-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
     label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
     input, select, textarea {
       width: 100%; padding: 9px 11px; border-radius: 8px;
       border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
       font-family: inherit; font-size: 14px; margin-bottom: 10px;
     }
-    textarea { min-height: 76px; font-family: var(--mono); font-size: 13px; }
+    textarea { min-height: 70px; font-family: var(--mono); font-size: 13px; }
     .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
     button {
       cursor: pointer; border: 1px solid var(--border); background: var(--panel-2);
@@ -79,10 +79,9 @@
     button:hover { border-color: var(--accent); }
     button.primary { background: #0284c7; border-color: #0284c7; color: #fff; }
     button.danger { background: rgba(239,68,68,.15); border-color: rgba(239,68,68,.5); color: #fca5a5; }
-    button.success { background: rgba(34,197,94,.15); border-color: rgba(34,197,94,.5); color: #86efac; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
-    th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; }
+    th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; }
     code, .mono { font-family: var(--mono); font-size: 12px; }
     .status-pill {
       display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
@@ -92,10 +91,12 @@
     .output-box {
       background: #070b13; border: 1px solid var(--border); border-radius: 8px;
       padding: 12px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap;
-      max-height: 220px; overflow: auto; color: #cbd5e1;
+      max-height: 210px; overflow: auto; color: #cbd5e1;
     }
-    .bar-wrap { background: #0b1220; border-radius: 6px; height: 10px; overflow: hidden; margin-top: 4px; }
+    .bar-wrap { background: #0b1220; border-radius: 6px; height: 9px; overflow: hidden; margin-top: 5px; }
     .bar-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--green)); }
+    .auth-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+    .auth-bar input { margin-bottom: 0; max-width: 320px; }
   </style>
 </head>
 <body>
@@ -103,20 +104,33 @@
     <div class="brand">
       <div class="shield">SC</div>
       <div>
-        <div style="font-weight:700;font-size:17px;">SentinelCore Control Center</div>
+        <div style="font-weight:700;font-size:17px;">SentinelCore Control Center <span class="badge">v0.2</span></div>
         <div style="font-size:12px;color:var(--muted);">HalfLifeFS Cryptographic Retention + MirageCC Compiler Resilience</div>
       </div>
     </div>
-    <div style="display:flex;gap:8px;align-items:center;">
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
       <span id="modeBadge" class="badge">Detecting backend...</span>
+      <span id="whoBadge" class="badge">Identity: --</span>
       <span id="chainBadge" class="badge">Audit Chain: --</span>
     </div>
   </header>
 
   <main>
-    <section class="grid-3">
+    <section id="authCard" class="card" style="display:none;">
+      <h2>Authenticate with Bearer Token</h2>
+      <div class="auth-bar">
+        <div style="flex:1;min-width:240px;">
+          <label for="tokenInput">API Bearer Token (printed on server startup or provisioned by admin)</label>
+          <input id="tokenInput" type="password" placeholder="Paste Bearer token..." />
+        </div>
+        <button class="primary" onclick="saveToken()">Connect</button>
+        <button onclick="clearToken()">Clear</button>
+      </div>
+    </section>
+
+    <section class="grid-4">
       <div class="card">
-        <div class="kpi-label">Active Protected Records</div>
+        <div class="kpi-label">Active Records</div>
         <div id="kpiActive" class="kpi-val">0</div>
       </div>
       <div class="card">
@@ -124,16 +138,28 @@
         <div id="kpiErased" class="kpi-val">0</div>
       </div>
       <div class="card">
-        <div class="kpi-label">MirageCC Behaviour Preserved</div>
+        <div class="kpi-label">MirageCC Equivalence</div>
         <div id="kpiMirage" class="kpi-val">--</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Key Provider / Secure Delete</div>
+        <div id="kpiKeyProv" class="kpi-val" style="font-size:16px;">--</div>
       </div>
     </section>
 
     <section class="grid-2">
       <div class="card">
         <h2>HalfLifeFS — Create Protected Record</h2>
-        <label for="recLabel">Record Label</label>
-        <input id="recLabel" value="dpdp-consent-sample" />
+        <div class="grid-2" style="gap:10px;grid-template-columns:1fr 1fr;">
+          <div>
+            <label for="recLabel">Record Label</label>
+            <input id="recLabel" value="dpdp-consent-sample" />
+          </div>
+          <div>
+            <label for="recOrg">Organization</label>
+            <input id="recOrg" value="default" />
+          </div>
+        </div>
         <label for="recPolicy">Retention Policy</label>
         <select id="recPolicy">
           <option value="ephemeral-10s">ephemeral-10s (10s live demo)</option>
@@ -141,12 +167,14 @@
           <option value="dpdp-consent-30d">dpdp-consent-30d (30d)</option>
           <option value="audit-365d">audit-365d (365d)</option>
         </select>
-        <label for="recContent">Sensitive Payload (encrypted with per-record AES-256-GCM DEK)</label>
+        <label for="recContent">Sensitive Payload (per-record AES-256-GCM DEK)</label>
         <textarea id="recContent">user_id=1042; consent=analytics_v2; region=IN-DPDP</textarea>
         <div class="btn-row">
-          <button class="primary" onclick="createRecord()">Encrypt &amp; Store Record</button>
-          <button onclick="expireSweep()">Run TTL Expiry Sweep</button>
-          <button onclick="refreshAll()">Refresh State</button>
+          <button class="primary" onclick="createRecord()">Encrypt &amp; Store</button>
+          <button onclick="expireSweep()">TTL Expiry Sweep</button>
+          <button onclick="exportReport('json')">Export JSON</button>
+          <button onclick="exportReport('csv')">Export CSV</button>
+          <button onclick="exportReport('markdown')">Export MD</button>
         </div>
         <div style="margin-top:12px;">
           <div class="kpi-label" style="margin-bottom:4px;">Action Console</div>
@@ -155,7 +183,7 @@
       </div>
 
       <div class="card">
-        <h2>MirageCC — LLVM 21 Pass Benchmarks</h2>
+        <h2>MirageCC — Multi-Optimization Benchmarks</h2>
         <div class="btn-row" style="margin-bottom:12px;">
           <button class="primary" onclick="runBenchmarks()">Run Live Benchmark Suite</button>
         </div>
@@ -163,13 +191,33 @@
       </div>
     </section>
 
+    <section id="usersCard" class="card" style="display:none;">
+      <h2>User &amp; Organization RBAC Management (Admin)</h2>
+      <div class="auth-bar" style="margin-bottom:12px;">
+        <div><label>Username</label><input id="newUser" placeholder="analyst1" /></div>
+        <div><label>Org ID</label><input id="newOrg" value="acme" /></div>
+        <div>
+          <label>Role</label>
+          <select id="newRole" style="margin-bottom:0;">
+            <option value="operator">operator</option>
+            <option value="auditor">auditor</option>
+            <option value="reader">reader</option>
+            <option value="admin">admin</option>
+          </select>
+        </div>
+        <button class="primary" onclick="provisionUser()">Provision Token</button>
+      </div>
+      <div id="usersTableWrap" class="mono" style="color:var(--muted);"></div>
+    </section>
+
     <section class="card">
-      <h2>Protected Records &amp; Deletion Verification</h2>
+      <h2>Protected Records &amp; Erasure Verification</h2>
       <div style="overflow-x:auto;">
         <table>
           <thead>
             <tr>
               <th>Record ID</th>
+              <th>Org</th>
               <th>Label</th>
               <th>Policy</th>
               <th>Status</th>
@@ -179,14 +227,14 @@
             </tr>
           </thead>
           <tbody id="recordsBody">
-            <tr><td colspan="7" style="color:var(--muted);">No records yet.</td></tr>
+            <tr><td colspan="8" style="color:var(--muted);">No records yet.</td></tr>
           </tbody>
         </table>
       </div>
     </section>
 
     <section class="card">
-      <h2>Tamper-Evident SHA-256 Audit Ledger</h2>
+      <h2>HMAC-Signed SHA-256 Audit Ledger</h2>
       <div style="overflow-x:auto;">
         <table>
           <thead>
@@ -209,16 +257,28 @@
 
   <script>
     let apiMode = false;
-    // Browser-side fallback vault for GitHub Pages static preview mode
-    const demoState = {
-      records: [],
-      audit: [],
-      benchmarks: null,
-    };
+    const demoState = { records: [], audit: [], benchmarks: null };
 
+    function getToken() { return sessionStorage.getItem("sc_token") || ""; }
+    function saveToken() {
+      sessionStorage.setItem("sc_token", document.getElementById("tokenInput").value.trim());
+      refreshAll();
+    }
+    function clearToken() {
+      sessionStorage.removeItem("sc_token");
+      document.getElementById("tokenInput").value = "";
+      refreshAll();
+    }
     function logConsole(obj) {
       document.getElementById("consoleOut").textContent =
         typeof obj === "string" ? obj : JSON.stringify(obj, null, 2);
+    }
+
+    async function apiFetch(url, opts = {}) {
+      const headers = { ...(opts.headers || {}) };
+      const tok = getToken();
+      if (tok) headers["Authorization"] = `Bearer ${tok}`;
+      return fetch(url, { ...opts, headers });
     }
 
     async function sha256Hex(str) {
@@ -232,8 +292,9 @@
         if (res.ok) {
           apiMode = true;
           const b = document.getElementById("modeBadge");
-          b.textContent = "Live Backend Connected";
+          b.textContent = "Live Backend (Auth Enabled)";
           b.className = "badge ok";
+          document.getElementById("authCard").style.display = "block";
           return true;
         }
       } catch (_) {}
@@ -241,6 +302,8 @@
       const b = document.getElementById("modeBadge");
       b.textContent = "Static Preview Mode (WebCrypto Demo)";
       b.className = "badge warn";
+      document.getElementById("whoBadge").textContent = "Identity: browser-demo";
+      document.getElementById("kpiKeyProv").textContent = "WebCrypto Ephemeral";
       try {
         const br = await fetch("./benchmarks.json");
         if (br.ok) demoState.benchmarks = await br.json();
@@ -266,17 +329,17 @@
 
     async function createRecord() {
       const label = document.getElementById("recLabel").value.trim() || "record";
+      const org_id = document.getElementById("recOrg").value.trim() || "default";
       const policy_id = document.getElementById("recPolicy").value;
       const content = document.getElementById("recContent").value;
 
       if (apiMode) {
-        const r = await fetch("/api/records", {
+        const r = await apiFetch("/api/records", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ label, policy_id, content }),
+          body: JSON.stringify({ label, org_id, policy_id, content }),
         });
-        const data = await r.json();
-        logConsole(data);
+        logConsole(await r.json());
         await refreshAll();
         return;
       }
@@ -288,6 +351,7 @@
       const ttl = policy_id === "ephemeral-10s" ? 10 : 3600;
       const rec = {
         record_id: "rec_" + crypto.randomUUID().replace(/-/g, "").slice(0, 12),
+        org_id,
         label,
         policy_id,
         status: "ACTIVE",
@@ -295,19 +359,17 @@
         expires_at: Date.now() / 1000 + ttl,
         ttl_remaining_seconds: ttl,
         ciphertext_sha256: ctHex,
-        _key: key,
-        _iv: iv,
-        _ct: ct,
+        _key: key, _iv: iv, _ct: ct,
       };
       demoState.records.unshift(rec);
-      await demoAppendAudit("RECORD_CREATED", rec.record_id, { label, policy_id });
+      await demoAppendAudit("RECORD_CREATED", rec.record_id, { label, org_id, policy_id });
       logConsole({ record: { ...rec, _key: "[CryptoKey AES-256-GCM]" } });
       renderDemo();
     }
 
     async function readRec(id) {
       if (apiMode) {
-        const r = await fetch(`/api/records/${id}/read`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        const r = await apiFetch(`/api/records/${id}/read`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
         logConsole(await r.json());
         await refreshAll();
         return;
@@ -323,7 +385,7 @@
 
     async function destroyRec(id) {
       if (apiMode) {
-        const r = await fetch(`/api/records/${id}/destroy`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        const r = await apiFetch(`/api/records/${id}/destroy`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
         logConsole(await r.json());
         await refreshAll();
         return;
@@ -332,7 +394,7 @@
       if (!rec) return;
       rec._key = null;
       rec.status = "ERASED";
-      const verification = { record_id: id, verified: true, key_destroyed_flag: true, ciphertext_unrecoverable: true };
+      const verification = { record_id: id, verified: true, keystore_scrubbed: true };
       await demoAppendAudit("KEY_DESTROYED", id, verification);
       logConsole({ verification });
       renderDemo();
@@ -340,7 +402,7 @@
 
     async function toggleHold(id, hold) {
       if (apiMode) {
-        const r = await fetch(`/api/records/${id}/hold`, {
+        const r = await apiFetch(`/api/records/${id}/hold`, {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ hold }),
         });
@@ -355,7 +417,7 @@
 
     async function expireSweep() {
       if (apiMode) {
-        const r = await fetch("/api/expire", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        const r = await apiFetch("/api/expire", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
         logConsole(await r.json());
         await refreshAll();
         return;
@@ -373,21 +435,54 @@
       renderDemo();
     }
 
-    async function runBenchmarks() {
-      if (apiMode) {
-        logConsole("Running HalfLifeFS + MirageCC benchmarks...");
-        const r = await fetch("/api/benchmarks/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-        const data = await r.json();
-        renderBenchmarks(data);
-        logConsole("Benchmarks completed.");
-      } else {
-        logConsole("Static preview shows pre-recorded CI benchmarks. Run `python3 backend/server.py` for live compilation.");
+    async function exportReport(fmt) {
+      if (!apiMode) {
+        const blob = new Blob([JSON.stringify(demoState, null, 2)], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `sentinelcore-demo-report.json`;
+        a.click();
+        return;
       }
+      const r = await apiFetch(`/api/report?format=${fmt}`);
+      const txt = await r.text();
+      if (!r.ok) { logConsole(txt); return; }
+      const ext = fmt === "markdown" ? "md" : fmt;
+      const blob = new Blob([txt], { type: "text/plain;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `sentinelcore-audit-report.${ext}`;
+      a.click();
+    }
+
+    async function provisionUser() {
+      const username = document.getElementById("newUser").value.trim();
+      const org_id = document.getElementById("newOrg").value.trim() || "default";
+      const role = document.getElementById("newRole").value;
+      const r = await apiFetch("/api/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, org_id, role }),
+      });
+      logConsole(await r.json());
+      await refreshAll();
+    }
+
+    async function runBenchmarks() {
+      if (!apiMode) {
+        logConsole("Static preview shows CI benchmark results. Run `python3 backend/server.py` as admin for live LLVM compilation.");
+        return;
+      }
+      logConsole("Running HalfLifeFS + MirageCC multi-O-level benchmarks...");
+      const r = await apiFetch("/api/benchmarks/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const data = await r.json();
+      renderBenchmarks(data);
+      logConsole("Benchmarks completed.");
     }
 
     function renderBenchmarks(data) {
       const el = document.getElementById("mirageBenchArea");
-      if (!data || !data.mirage) {
+      if (!data || !data.mirage || !data.mirage.samples) {
         el.innerHTML = "<div style='color:var(--muted)'>No benchmark data yet.</div>";
         return;
       }
@@ -397,20 +492,19 @@
         const after = s.ir_metrics?.after?.instructions ?? 0;
         const ratio = after ? Math.min(100, Math.round((after / Math.max(before * 2, after)) * 100)) : 50;
         return `
-          <div style="background:var(--panel-2);padding:12px;border-radius:8px;border:1px solid var(--border);">
+          <div style="background:var(--panel-2);padding:11px;border-radius:8px;border:1px solid var(--border);">
             <div style="display:flex;justify-content:space-between;align-items:center;">
-              <strong>${s.sample}</strong>
-              <span class="status-pill status-ACTIVE">${s.behaviour_preserved ? "EXACT OUTPUT MATCH" : "MISMATCH"}</span>
+              <strong>${s.sample} (${s.opt_level || "-O2"})</strong>
+              <span class="status-pill status-ACTIVE">${s.behaviour_preserved ? "EXACT MATCH" : "MISMATCH"}</span>
             </div>
-            <div style="font-size:12px;color:var(--muted);margin-top:6px;">
-              Size overhead: <code>+${s.binary_size_overhead_pct}%</code> (${s.baseline_size_bytes}B &rarr; ${s.mirage_size_bytes}B) |
-              Runtime overhead: <code>${s.execution_time_overhead_pct}%</code> (${s.baseline_avg_ms}ms &rarr; ${s.mirage_avg_ms}ms)
+            <div style="font-size:12px;color:var(--muted);margin-top:5px;">
+              Size: <code>+${s.binary_size_overhead_pct}%</code> |
+              Runtime (${s.timing_source}): <code>${s.baseline_avg_ms}ms &rarr; ${s.mirage_avg_ms}ms</code> (${s.execution_time_overhead_pct}%)
             </div>
-            <div style="font-size:12px;color:var(--muted);margin-top:4px;">
-              IR instructions: <code>${before} &rarr; ${after}</code> |
+            <div style="font-size:12px;color:var(--muted);margin-top:3px;">
+              IR: <code>${before} &rarr; ${after}</code> |
               Disasm insns: <code>${s.disassembly?.baseline?.disasm_instructions ?? "?"} &rarr; ${s.disassembly?.mirage?.disasm_instructions ?? "?"}</code> |
-              MBA: <code>${s.ir_metrics?.transforms?.mba_rewrites ?? 0}</code> |
-              Opaque: <code>${s.ir_metrics?.transforms?.opaque_predicates ?? 0}</code>
+              Arith/Logic: <code>${s.disassembly?.baseline?.boolean_arith_instructions ?? "?"} &rarr; ${s.disassembly?.mirage?.boolean_arith_instructions ?? "?"}</code>
             </div>
             <div class="bar-wrap"><div class="bar-fill" style="width:${ratio}%"></div></div>
           </div>`;
@@ -424,13 +518,14 @@
       document.getElementById("kpiErased").textContent = erased;
 
       const cb = document.getElementById("chainBadge");
-      cb.textContent = chain?.valid ? `Audit Chain: VALID (${chain.checked_events})` : "Audit Chain: BROKEN";
+      cb.textContent = chain?.valid ? `Audit: VALID (${chain.checked_events}, HMAC=${chain.hmac_verified ? "ON" : "OFF"})` : "Audit: INVALID";
       cb.className = chain?.valid ? "badge ok" : "badge warn";
 
       const rb = document.getElementById("recordsBody");
       rb.innerHTML = records.length ? records.map(r => `
         <tr>
           <td><code>${r.record_id}</code></td>
+          <td><code>${r.org_id || "default"}</code></td>
           <td>${r.label} ${r.legal_hold ? '<span class="badge warn">HOLD</span>' : ""}</td>
           <td><code>${r.policy_id}</code></td>
           <td><span class="status-pill status-${r.status}">${r.status}</span></td>
@@ -443,7 +538,7 @@
               <button class="danger" onclick="destroyRec('${r.record_id}')">Erase Key</button>
             </div>
           </td>
-        </tr>`).join("") : '<tr><td colspan="7" style="color:var(--muted);">No records yet.</td></tr>';
+        </tr>`).join("") : '<tr><td colspan="8" style="color:var(--muted);">No records yet.</td></tr>';
 
       const ab = document.getElementById("auditBody");
       ab.innerHTML = auditEvents.length ? auditEvents.map(e => `
@@ -452,25 +547,44 @@
           <td><code>${e.timestamp}</code></td>
           <td><strong>${e.event_type}</strong></td>
           <td><code>${e.record_id || "-"}</code></td>
-          <td>${e.actor}</td>
+          <td><code>${e.actor}</code></td>
           <td><code>${(e.entry_hash || "").slice(0, 20)}...</code></td>
         </tr>`).join("") : '<tr><td colspan="6" style="color:var(--muted);">No audit events yet.</td></tr>';
     }
 
     function renderDemo() {
-      renderTables(demoState.records, demoState.audit, { valid: true, checked_events: demoState.audit.length });
+      renderTables(demoState.records, demoState.audit, { valid: true, checked_events: demoState.audit.length, hmac_verified: false });
       if (demoState.benchmarks) renderBenchmarks(demoState.benchmarks);
     }
 
     async function refreshAll() {
       if (!apiMode) { renderDemo(); return; }
+      const whoRes = await apiFetch("/api/whoami");
+      if (!whoRes.ok) {
+        document.getElementById("whoBadge").textContent = "Identity: Unauthenticated";
+        logConsole("Enter your Bearer token above to access Control Center APIs.");
+        return;
+      }
+      const who = await whoRes.json();
+      document.getElementById("whoBadge").textContent = `${who.username}@${who.org_id} (${who.role})`;
+      document.getElementById("kpiKeyProv").textContent = `${who.key_management.provider_type} / secure_del=${who.key_management.sqlite_secure_delete}`;
+
       const [recs, aud, bench] = await Promise.all([
-        fetch("/api/records").then(r => r.json()),
-        fetch("/api/audit").then(r => r.json()),
-        fetch("/api/benchmarks").then(r => r.json()),
+        apiFetch("/api/records").then(r => r.json()),
+        apiFetch("/api/audit").then(r => r.ok ? r.json() : { events: [], chain: { valid: true, checked_events: 0 } }),
+        apiFetch("/api/benchmarks").then(r => r.json()),
       ]);
       renderTables(recs.records || [], aud.events || [], aud.chain);
       renderBenchmarks(bench);
+
+      if (who.role === "admin") {
+        document.getElementById("usersCard").style.display = "block";
+        const ur = await apiFetch("/api/users").then(r => r.json());
+        document.getElementById("usersTableWrap").textContent =
+          (ur.users || []).map(u => `${u.username}@${u.org_id} [${u.role}]`).join("  |  ");
+      } else {
+        document.getElementById("usersCard").style.display = "none";
+      }
     }
 
     (async () => {

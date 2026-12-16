@@ -188,6 +188,14 @@ def evaluate_corpus() -> dict[str, Any]:
             survived_ir = max(rec_ir["ir_instructions"] - base_ir["ir_instructions"], 0)
             ir_survival_ratio = round(survived_ir / added_ir, 3)
 
+            added_expr = max((mir_ir["add_sub_mul"] + mir_ir["bitwise"]) - (base_ir["add_sub_mul"] + base_ir["bitwise"]), 1)
+            survived_expr = max((rec_ir["add_sub_mul"] + rec_ir["bitwise"]) - (base_ir["add_sub_mul"] + base_ir["bitwise"]), 0)
+            expr_recovery_rate = round(max(0.0, 1.0 - (survived_expr / added_expr)), 3)
+
+            added_bbs = max(mir_ir["ir_basic_blocks"] - base_ir["ir_basic_blocks"], 1)
+            survived_bbs = max(rec_ir["ir_basic_blocks"] - base_ir["ir_basic_blocks"], 0)
+            cfg_simplification_rate = round(max(0.0, 1.0 - (survived_bbs / added_bbs)), 3)
+
             records.append(
                 {
                     "kernel": src.name,
@@ -200,6 +208,8 @@ def evaluate_corpus() -> dict[str, Any]:
                         "mirage_kernel": mir_ir,
                         "post_opt_o3_recovery_kernel": rec_ir,
                         "ir_expansion_survival_ratio": ir_survival_ratio,
+                        "expression_recovery_rate": expr_recovery_rate,
+                        "cfg_simplification_rate": cfg_simplification_rate,
                     },
                     "disassembly": {
                         "baseline": analyze_binary(base_bin),
@@ -242,9 +252,11 @@ def evaluate_corpus() -> dict[str, Any]:
         del rec["_rec_vec"]
 
     avg_survival = round(sum(r["ir_stages"]["ir_expansion_survival_ratio"] for r in records) / max(n, 1), 3)
+    avg_expr_recovery = round(sum(r["ir_stages"]["expression_recovery_rate"] for r in records) / max(n, 1), 3)
+    avg_cfg_simplification = round(sum(r["ir_stages"]["cfg_simplification_rate"] for r in records) / max(n, 1), 3)
     nc = summary_models["nearest_centroid"]
     return {
-        "evaluation": "MirageCC v0.5 Multi-Classifier & opt -O3 De-obfuscation Baseline",
+        "evaluation": "MirageCC v0.6 Multi-Classifier & De-obfuscation Recovery Evaluation",
         "corpus_size": n,
         "all_behaviours_preserved": all(r["behaviour_preserved"] for r in records),
         "baseline_classifier_accuracy": nc["baseline_accuracy"],
@@ -253,11 +265,14 @@ def evaluate_corpus() -> dict[str, Any]:
         "classifier_accuracy_drop": round(nc["baseline_accuracy"] - nc["post_mirage_accuracy"], 3),
         "classifier_models": summary_models,
         "avg_post_o3_ir_survival_ratio": avg_survival,
+        "avg_expression_recovery_rate": avg_expr_recovery,
+        "avg_cfg_simplification_rate": avg_cfg_simplification,
         "methodology_note": (
-            "Evaluates 24 labeled C kernels across 4 categories (algo, auth, cipher, hash) with 3 independent "
-            "leave-one-out classifiers (NearestCentroid, kNN-3, GaussianNB) and LLVM opt -O3 re-optimization. "
-            "Caveat: accuracy degradation on structural IR classifiers demonstrates feature-distribution shift, "
-            "not resistance against interactive decompilers (Ghidra/IDA) or LLM reverse-engineering agents."
+            "Evaluates 32 labeled C kernels across 4 categories (algo, auth, cipher, hash) with 3 independent "
+            "leave-one-out classifiers (NearestCentroid, kNN-3, GaussianNB) and LLVM opt -O3 expression/CFG "
+            "recovery workflows. Caveat: accuracy degradation on structural IR classifiers demonstrates "
+            "feature-distribution shift, not resistance against human analysts, interactive decompilers "
+            "(Ghidra/IDA), or AI reverse-engineering agents."
         ),
         "kernels": records,
     }

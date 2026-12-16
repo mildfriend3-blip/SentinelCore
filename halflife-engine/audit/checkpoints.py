@@ -1,4 +1,4 @@
-"""Independent checkpoint storage sinks (local separate dir or remote append-only HTTP)."""
+"""Independent, idempotent checkpoint storage sinks (local separate dir or remote HTTP)."""
 
 from __future__ import annotations
 
@@ -9,8 +9,12 @@ from pathlib import Path
 from typing import Any
 
 
+class CheckpointConflictError(RuntimeError):
+    """Raised when an external sink already holds a conflicting entry_hash for a seq."""
+
+
 class CheckpointSink:
-    """Abstract sink for externally anchored audit checkpoints."""
+    """Abstract idempotent sink for externally anchored audit checkpoints."""
 
     sink_type: str = "base"
     location: str = ""
@@ -27,7 +31,7 @@ class CheckpointSink:
 
 
 class FileCheckpointSink(CheckpointSink):
-    """Append-only file sink stored outside the DB and config directories."""
+    """Idempotent append-only file sink stored outside DB and config directories."""
 
     sink_type = "independent-file"
 
@@ -42,6 +46,15 @@ class FileCheckpointSink(CheckpointSink):
         return self.path.exists()
 
     def append(self, checkpoint: dict[str, Any]) -> None:
+        seq = int(checkpoint["seq"])
+        entry_hash = checkpoint["entry_hash"]
+        for existing in self.fetch_all():
+            if int(existing["seq"]) == seq:
+                if existing["entry_hash"] == entry_hash:
+                    return  # Idempotent retry: exact checkpoint already persisted
+                raise CheckpointConflictError(
+                    f"Conflicting checkpoint at seq={seq}: existing={existing['entry_hash']} new={entry_hash}"
+                )
         with self.path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(checkpoint) + "\n")
             fh.flush()
@@ -57,7 +70,7 @@ class FileCheckpointSink(CheckpointSink):
 
 
 class RemoteAppendCheckpointSink(CheckpointSink):
-    """Remote append-only HTTP checkpoint sink with separate access credentials."""
+    """Idempotent remote append-only HTTP checkpoint sink with separate credentials."""
 
     sink_type = "remote-append-http"
     is_independent = True
@@ -68,10 +81,12 @@ class RemoteAppendCheckpointSink(CheckpointSink):
         self._auth_token = auth_token
         self._timeout = timeout
 
-    def _headers(self, json_body: bool = False) -> dict[str, str]:
+    def _headers(self, json_body: bool = False, idempotency_key: str | None = None) -> dict[str, str]:
         hdrs: dict[str, str] = {}
         if json_body:
             hdrs["Content-Type"] = "application/json"
+        if idempotency_key:
+            hdrs["Idempotency-Key"] = idempotency_key
         if self._auth_token:
             hdrs["Authorization"] = f"Bearer {self._auth_token}"
         return hdrs
@@ -88,11 +103,12 @@ class RemoteAppendCheckpointSink(CheckpointSink):
             return False
 
     def append(self, checkpoint: dict[str, Any]) -> None:
+        idem_key = f"{checkpoint['seq']}-{checkpoint['entry_hash']}"
         data = json.dumps(checkpoint).encode("utf-8")
         req = urllib.request.Request(
             self.url,
             data=data,
-            headers=self._headers(json_body=True),
+            headers=self._headers(json_body=True, idempotency_key=idem_key),
             method="POST",
         )
         try:
@@ -102,6 +118,13 @@ class RemoteAppendCheckpointSink(CheckpointSink):
         except urllib.error.HTTPError as err:
             code = err.code
             err.close()
+            if code == 409:
+                # Verify if the conflict is an idempotent duplicate or a true hash mismatch
+                for existing in self.fetch_all():
+                    if int(existing["seq"]) == int(checkpoint["seq"]):
+                        if existing["entry_hash"] == checkpoint["entry_hash"]:
+                            return
+                        raise CheckpointConflictError(f"Remote checkpoint hash mismatch at seq={checkpoint['seq']}") from None
             raise RuntimeError(f"Remote checkpoint sink returned HTTP {code}") from None
 
     def fetch_all(self) -> list[dict[str, Any]]:

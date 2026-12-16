@@ -167,31 +167,23 @@ class AuditLedger:
             checkpoint_synced = True
             if self.checkpoint_sink and self._signing_key:
                 cp = {"seq": seq, "entry_hash": entry_hash, "hmac_tag": hmac_tag, "timestamp": ts}
-                if self.strict_checkpoints:
-                    try:
-                        # First drain any backlog, then push current checkpoint; rollback on failure
-                        backlog = self.conn.execute(
-                            "SELECT seq, payload_json FROM checkpoint_outbox ORDER BY seq ASC"
-                        ).fetchall()
-                        for b_seq, b_json in backlog:
-                            self.checkpoint_sink.append(json.loads(b_json))
-                            self.conn.execute("DELETE FROM checkpoint_outbox WHERE seq = ?", (b_seq,))
-                        self.checkpoint_sink.append(cp)
-                    except Exception as exc:  # noqa: BLE001
-                        self.conn.rollback()
-                        raise RuntimeError(f"Strict checkpoint delivery failed: {exc}") from exc
-                else:
-                    self.conn.execute(
-                        "INSERT INTO checkpoint_outbox (seq, payload_json, attempts, last_error) VALUES (?, ?, 0, '')",
-                        (seq, json.dumps(cp)),
-                    )
-                    self.conn.commit()
-                    rec = self.reconcile_checkpoints()
-                    checkpoint_synced = rec["pending"] == 0
-            else:
+                # Step 1: Commit SQLite durability first so the external sink never sees an uncommitted seq
+                self.conn.execute(
+                    "INSERT INTO checkpoint_outbox (seq, payload_json, attempts, last_error) VALUES (?, ?, 0, '')",
+                    (seq, json.dumps(cp)),
+                )
                 self.conn.commit()
 
-            if self.strict_checkpoints:
+                # Step 2: Flush idempotently; in strict mode, compensate local DB on sink failure
+                rec = self.reconcile_checkpoints()
+                checkpoint_synced = rec["pending"] == 0
+                if self.strict_checkpoints and not checkpoint_synced:
+                    self.conn.execute("DELETE FROM checkpoint_outbox WHERE seq = ?", (seq,))
+                    self.conn.execute("DELETE FROM audit_events WHERE seq = ?", (seq,))
+                    self.conn.commit()
+                    err_detail = "; ".join(rec["errors"]) if rec["errors"] else "sink unavailable"
+                    raise RuntimeError(f"Strict checkpoint delivery failed: {err_detail}")
+            else:
                 self.conn.commit()
 
             return {
@@ -294,13 +286,17 @@ class AuditLedger:
                 expected_prev = entry_hash
 
             checkpoint_seqs: set[int] = set()
-            if self.checkpoint_sink and self._signing_key and len(rows) > 0:
-                if not self.checkpoint_sink.exists():
+            if self.checkpoint_sink and self._signing_key:
+                if len(rows) > 0 and not self.checkpoint_sink.exists():
                     if require_checkpoints:
                         return self._scoped_failure(org_id, 1, "external checkpoint store missing or unreachable")
-                else:
+                elif self.checkpoint_sink.exists():
                     for cp in self.checkpoint_sink.fetch_all():
                         seq = int(cp["seq"])
+                        if seq not in db_hashes:
+                            return self._scoped_failure(
+                                org_id, seq, "phantom external checkpoint missing from database"
+                            )
                         if db_hashes.get(seq) != cp["entry_hash"]:
                             return self._scoped_failure(
                                 org_id, seq, "external checkpoint mismatch (database history rewritten)"

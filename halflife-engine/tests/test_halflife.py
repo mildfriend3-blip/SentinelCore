@@ -334,17 +334,59 @@ class TestHalfLifeEngine(unittest.TestCase):
                 self.assertTrue(eng1.audit.verify_chain()["valid"])
                 eng1.close()
 
-            # 2. Strict mode rolls back SQLite event when remote sink is down
+            # 2. Strict mode compensates local SQLite on remote sink failure (no phantom DB/sink drift)
             state["down"] = True
             with tempfile.TemporaryDirectory() as td2:
                 eng2 = HalfLifeEngine(td2, checkpoint_sink=sink, strict_checkpoints=True)
                 with self.assertRaises(RuntimeError):
                     eng2.audit.append("STRICT_TEST", "rec_1", "tester", {})
                 self.assertEqual(len(eng2.audit.list_events()), 0)
+                self.assertEqual(eng2.audit.pending_checkpoint_count(), 0)
+                self.assertEqual(len(stored), 1)  # Previous successful run only; no phantom entry
                 eng2.close()
         finally:
             srv.shutdown()
             srv.server_close()
+
+    def test_crash_injection_boundaries_and_idempotent_checkpoints(self) -> None:
+        from audit.checkpoints import CheckpointConflictError, FileCheckpointSink
+
+        with tempfile.TemporaryDirectory() as db_dir, tempfile.TemporaryDirectory() as cp_dir:
+            cp_file = Path(cp_dir) / "idempotent.checkpoints.jsonl"
+            sink = FileCheckpointSink(cp_file)
+            eng = HalfLifeEngine(db_dir, checkpoint_sink=sink, strict_checkpoints=False)
+
+            # 1. Crash after external sink append, BEFORE deleting from checkpoint_outbox
+            ev = eng.audit.append("CRASH_WINDOW_1", "rec_a", "tester", {})
+            cp_payload = {
+                "seq": ev["seq"],
+                "entry_hash": ev["entry_hash"],
+                "hmac_tag": ev["hmac_tag"],
+                "timestamp": ev["timestamp"],
+            }
+            # Re-inject row into outbox to simulate process crash before DELETE FROM checkpoint_outbox
+            eng.conn.execute(
+                "INSERT INTO checkpoint_outbox (seq, payload_json, attempts, last_error) VALUES (?, ?, 0, '')",
+                (ev["seq"], json.dumps(cp_payload)),
+            )
+            eng.conn.commit()
+            rec_res = eng.audit.reconcile_checkpoints()
+            self.assertEqual(rec_res["flushed"], 1)
+            self.assertEqual(rec_res["pending"], 0)
+            # Sink must remain idempotent: still exactly 1 line, no duplicate!
+            self.assertEqual(len(sink.fetch_all()), 1)
+            self.assertTrue(eng.audit.verify_chain()["valid"])
+
+            # 2. Conflicting entry_hash for same seq must be rejected
+            with self.assertRaises(CheckpointConflictError):
+                sink.append({**cp_payload, "entry_hash": "f" * 64})
+
+            # 3. Simulated phantom checkpoint in external store when DB has no matching seq
+            sink.append({**cp_payload, "seq": 99, "entry_hash": "a" * 64})
+            check = eng.audit.verify_chain()
+            self.assertFalse(check["valid"])
+            self.assertIn("phantom", check["reason"])
+            eng.close()
 
 
 if __name__ == "__main__":

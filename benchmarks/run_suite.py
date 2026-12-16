@@ -69,18 +69,31 @@ def run_halflife_benchmarks() -> dict[str, Any]:
         }
 
 
+def _sanitize_paths(obj: Any) -> Any:
+    root_prefix = str(ROOT.resolve()) + "/"
+    if isinstance(obj, dict):
+        return {k: _sanitize_paths(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_sanitize_paths(v) for v in obj]
+    if isinstance(obj, str) and obj.startswith(root_prefix):
+        return obj[len(root_prefix):]
+    return obj
+
+
 def run_full_suite(write_output: bool = True) -> dict[str, Any]:
     halflife = run_halflife_benchmarks()
     mirage = run_mirage_benchmarks()
     adversarial = evaluate_adversarial_resilience()
     deobfuscation = evaluate_deobfuscation_corpus()
-    combined = {
-        "generated_at_epoch": time.time(),
-        "halflife": halflife,
-        "mirage": mirage,
-        "adversarial_evaluation": adversarial,
-        "deobfuscation_baseline": deobfuscation,
-    }
+    combined = _sanitize_paths(
+        {
+            "generated_at_epoch": time.time(),
+            "halflife": halflife,
+            "mirage": mirage,
+            "adversarial_evaluation": adversarial,
+            "deobfuscation_baseline": deobfuscation,
+        }
+    )
     if write_output:
         out_path = ROOT / "benchmarks" / "latest_results.json"
         out_path.write_text(json.dumps(combined, indent=2))

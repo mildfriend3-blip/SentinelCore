@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 MIRAGE_DIR = Path(__file__).resolve().parents[1]
+REPO_ROOT = MIRAGE_DIR.parent
 PLUGIN_PATH = MIRAGE_DIR / "libMirageCC.so"
 SAMPLES_DIR = MIRAGE_DIR / "benchmarks" / "samples"
 
@@ -61,8 +62,10 @@ def benchmark_sample(source_path: Path, opt_level: str = "-O2", runs: int = 7) -
         mirage_bin = tmp_dir / f"{source_path.stem}_mirage"
         report_file = tmp_dir / "mirage_pass.jsonl"
 
+        rel_src = str(source_path.resolve().relative_to(REPO_ROOT.resolve()))
         subprocess.run(
-            ["clang", opt_level, str(source_path), "-o", str(base_bin)],
+            ["clang", opt_level, rel_src, "-o", str(base_bin)],
+            cwd=REPO_ROOT,
             check=True,
             capture_output=True,
             text=True,
@@ -71,7 +74,8 @@ def benchmark_sample(source_path: Path, opt_level: str = "-O2", runs: int = 7) -
         env = os.environ.copy()
         env["MIRAGE_REPORT_PATH"] = str(report_file)
         subprocess.run(
-            ["clang", opt_level, f"-fpass-plugin={plugin}", str(source_path), "-o", str(mirage_bin)],
+            ["clang", opt_level, f"-fpass-plugin={plugin}", rel_src, "-o", str(mirage_bin)],
+            cwd=REPO_ROOT,
             check=True,
             env=env,
             capture_output=True,
@@ -129,7 +133,7 @@ def run_all(opt_levels: tuple[str, ...] = ("-O0", "-O2", "-O3")) -> dict[str, An
 
     return {
         "engine": "MirageCC",
-        "plugin": str(PLUGIN_PATH),
+        "plugin": str(PLUGIN_PATH.resolve().relative_to(REPO_ROOT.resolve())),
         "all_behaviours_preserved": all(r["behaviour_preserved"] for r in matrix_results),
         "samples": primary_results,
         "optimization_matrix": matrix_results,

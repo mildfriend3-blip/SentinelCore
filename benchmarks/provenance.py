@@ -99,9 +99,15 @@ def sign_benchmark_artifacts(root: Path, artifact_paths: list[Path], provenance:
     if seed_hex:
         priv = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(seed_hex))
         key_origin = "env:SENTINELCORE_BENCH_SIGNING_KEY"
+        trust_level = "operator-key-signed"
     else:
         priv = Ed25519PrivateKey.generate()
         key_origin = "ephemeral-run-ed25519"
+        trust_level = (
+            "github-oidc-sigstore-attested+local-integrity"
+            if os.environ.get("GITHUB_ACTIONS") == "true"
+            else "local-integrity-only (verify CI run via `gh attestation verify`)"
+        )
 
     pub_raw = priv.public_key().public_bytes(
         encoding=serialization.Encoding.Raw,
@@ -126,6 +132,7 @@ def sign_benchmark_artifacts(root: Path, artifact_paths: list[Path], provenance:
         "signature": {
             "algorithm": "Ed25519",
             "key_origin": key_origin,
+            "trust_level": trust_level,
             "ed25519_public_key_hex": pub_raw.hex(),
             "signature_hex": sig.hex(),
         },

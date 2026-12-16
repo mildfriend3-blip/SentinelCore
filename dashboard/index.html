@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SentinelCore v1.0 — Control Center</title>
+  <title>SentinelCore v1.1 — Control Center</title>
   <style>
     :root {
       --bg: #0b101b;
@@ -104,7 +104,7 @@
     <div class="brand">
       <div class="shield">SC</div>
       <div>
-        <div style="font-weight:700;font-size:17px;">SentinelCore Control Center <span class="badge">v1.0</span></div>
+        <div style="font-weight:700;font-size:17px;">SentinelCore Control Center <span class="badge">v1.1</span></div>
         <div style="font-size:12px;color:var(--muted);">HalfLifeFS Cryptographic Retention + MirageCC Compiler Resilience</div>
       </div>
     </div>
@@ -509,8 +509,10 @@
       const extLine = extProbe?.available
         ? ` | ${extProbe.engine}: <code>+${extProbe.avg_pdc_line_expansion_pct}%</code> pdc / <code>+${extProbe.avg_agj_block_expansion_pct}%</code> agj`
         : ` | Decompiler: <code>${extProbe?.status || "N/A"}</code>`;
+      const cfgVal = reWf?.cfg_ground_truth_validation;
+      const cfgValLine = cfgVal ? ` (<code>r=${cfgVal.pearson_r_dot_vs_native_bb_counts}</code> vs LLVM <code>dot-cfg</code>)` : "";
       const reLine = reWf?.mba_pattern_oracle_summary
-        ? `<br/>RE Workflow: Native BB <code>+${reWf.native_stripped_cfg_summary.avg_stripped_object_bb_expansion_pct}%</code> (McCabe <code>+${reWf.native_stripped_cfg_summary.avg_stripped_object_cyclomatic_delta}</code>) | MBA Oracle: <code>${reWf.mba_pattern_oracle_summary.pre_o3_matched_mba_and_opaque_patterns} &rarr; ${reWf.mba_pattern_oracle_summary.post_o3_residual_matched_patterns}</code>${constLine}${extLine}`
+        ? `<br/>RE Workflow: Native BB <code>+${reWf.native_stripped_cfg_summary.avg_stripped_object_bb_expansion_pct}%</code>${cfgValLine} | MBA Oracle: <code>${reWf.mba_pattern_oracle_summary.pre_o3_matched_mba_and_opaque_patterns} &rarr; ${reWf.mba_pattern_oracle_summary.post_o3_residual_matched_patterns}</code>${constLine}${extLine}`
         : "";
       const deobfBanner = deobf ? `
         <div style="background:#0d1526;padding:10px 12px;border-radius:8px;border:1px solid var(--border);font-size:12px;">

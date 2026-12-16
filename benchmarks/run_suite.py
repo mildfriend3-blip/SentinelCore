@@ -98,6 +98,7 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
     ext = re_wf["external_decompiler_probe"]
     z3_o = re_wf["z3_smt_oracle"]
     const_c = re_wf["corpus_constant_exposure_summary"]
+    cfg_val = re_wf["cfg_ground_truth_validation"]
     ext_line = f"`{ext['status']}`"
     if ext.get("available"):
         ext_line = (
@@ -109,17 +110,22 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
     if z3_o.get("available"):
         z3_line = (
             f"`executed` (`{z3_o['engine']}`: `{z3_o['identities_proven_invertible']}/"
-            f"{z3_o['identities_tested']}` MBA/opaque rules proven bitvector-invertible with 0 counterexamples)"
+            f"{z3_o['identities_tested']}` MBA rules proven, `{z3_o.get('emitted_opaque_predicates_solved_unsat', 0)}` "
+            f"emitted opaque predicates solved unsat, `{z3_o.get('lifted_ir_kernels_simplified_equiv', 0)}` "
+            f"lifted IR kernels checked)"
         )
 
     bal_by_sample = {s["sample"]: s for s in mir.get("selective_balanced_samples", [])}
+    wl_full = mir.get("realistic_workloads", {}).get("full", [])
+    wl_bal_map = {s["sample"]: s for s in mir.get("realistic_workloads", {}).get("balanced", [])}
 
     lines = [
-        "# SentinelCore v1.0 Reproducible Benchmark Report",
+        "# SentinelCore v1.1 Reproducible Benchmark Report",
         "",
-        "Generated automatically by `python3 benchmarks/run_suite.py` and cryptographically signed via Ed25519 "
-        "in [benchmarks/latest_results.manifest.json](../benchmarks/latest_results.manifest.json).",
-        "Verify integrity anytime with `python3 benchmarks/verify_artifact.py`.",
+        "Generated automatically by `python3 benchmarks/run_suite.py` with Ed25519 integrity manifest "
+        "[benchmarks/latest_results.manifest.json](../benchmarks/latest_results.manifest.json) "
+        "(and Sigstore OIDC CI attestation on GitHub Actions pushes via `actions/attest-build-provenance`).",
+        "Verify local manifest integrity anytime with `python3 benchmarks/verify_artifact.py`.",
         "",
         "## 1. Execution Environment & Cryptographic Provenance",
         f"- **OS / Architecture:** `{prov['os']}` / `{prov['machine']}` (`{prov['cpu_count']}` logical CPUs)",
@@ -130,8 +136,8 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
         "",
         "## 2. Measurement Methodology (Zero Mismatched Figures)",
         "- **`subprocess_wall_median`**: 15 measured runs + 2 warmup runs discarded via Python `time.perf_counter()` around child execution (includes process launch overhead).",
-        "- **`internal_clock_monotonic`**: 15 measured runs + 2 warmup runs using `clock_gettime(CLOCK_MONOTONIC)` inside the binary loop (excludes process startup; `wall_execution_time_overhead_pct` is always recorded alongside).",
-        "- **Profile Comparison (`full` vs `balanced`)**: `full` applies MBA uniformly across functions; `balanced` uses LLVM `DominatorTree` + `LoopInfo` + inter-procedural callsite heat analysis to skip hot loops (`loopDepth > 0` / loop callees) while retaining non-loop CFG transforms.",
+        "- **`internal_clock_monotonic`**: Measured via `clock_gettime(CLOCK_MONOTONIC)` inside the binary compute loop (excludes process startup; `wall_execution_time_overhead_pct` is always recorded alongside).",
+        "- **Profile Comparison (`full` vs `balanced`)**: `full` applies constant blinding + uniform MBA across functions; `balanced` uses LLVM `DominatorTree` + `LoopInfo` + inter-procedural callsite heat analysis to skip hot-loop MBA (`loopDepth > 0` / loop callees) while retaining entry-hoisted constant blinding and non-loop CFG transforms.",
         "- **`adversarial_evaluation` reconciliation**: Reuses the exact `N=15` `-O2` sample measurements rather than re-running a separate 5-trial timing pass.",
         "",
         "## 3. HalfLifeFS Cryptographic Latency & Audit Integrity",
@@ -146,7 +152,7 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
         )
     lines.extend([
         "",
-        "## 4. MirageCC -O2 Workloads: `full` (`N=15`) vs `balanced` Loop-Aware (`N=9`)",
+        "## 4. MirageCC -O2 Micro-Samples (`full` N=15 vs `balanced` N=9) & Realistic Workloads (`N=7`)",
         f"- **All Measured Trials Consistent & Exact Output Preserved:** `{mir['all_behaviours_preserved']}`",
         "",
         "| Sample | Timing Method | Full Overhead % | Balanced Overhead % | Skipped Hot Ops (`balanced`) | Full Wall % | Full IQR / Stdev (ms) | Binary Size Overhead % |",
@@ -160,16 +166,33 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
         lines.append(
             f"| `{s['sample']}` | `{s['timing_source']}` | `{s['execution_time_overhead_pct']:+.2f}%` | {bal_pct} | `{skipped}` | `{s['wall_execution_time_overhead_pct']:+.2f}%` | {ms['iqr_ms']} / {ms['stdev_ms']} | `{s['binary_size_overhead_pct']:+.2f}%` |"
         )
+    if wl_full:
+        lines.extend([
+            "",
+            "### Realistic Multi-Function Crypto/Compute Workloads (`internal_clock_monotonic`, `N=7`)",
+            "",
+            "| Workload | Baseline Median (ms) | Full Overhead % | Balanced Overhead % | Skipped Hot Ops (`balanced`) | Constant Blinds |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ])
+        for wf in wl_full:
+            wb = wl_bal_map.get(wf["sample"], {})
+            wb_pct = f"`{wb['execution_time_overhead_pct']:+.2f}%`" if "execution_time_overhead_pct" in wb else "N/A"
+            skipped = wb.get("ir_metrics", {}).get("skipped_hot_loop_ops", "N/A")
+            cblinds = wf.get("ir_metrics", {}).get("transforms", {}).get("constant_blinds", "N/A")
+            lines.append(
+                f"| `{wf['sample']}` | {wf['baseline_avg_ms']} | `{wf['execution_time_overhead_pct']:+.2f}%` | {wb_pct} | `{skipped}` | `{cblinds}` |"
+            )
     lines.extend([
         "",
-        "## 5. 40-Kernel Reverse-Engineering & De-obfuscation Findings",
+        "## 5. 40-Kernel Reverse-Engineering, Constant Blinding & CFG Validation",
         f"- **40-Kernel Behaviour Preserved:** `{deobf['all_behaviours_preserved']}`",
         f"- **Stripped ELF (`-s`) Machine Instruction / Bool-Arith Expansion:** `+{deobf['avg_stripped_binary_instruction_expansion_pct']}%` / `+{deobf['avg_stripped_binary_bool_arith_expansion_pct']}%`",
         f"- **Stripped Object Native Basic-Block Expansion / McCabe Delta:** `+{re_wf['native_stripped_cfg_summary']['avg_stripped_object_bb_expansion_pct']}%` / `+{re_wf['native_stripped_cfg_summary']['avg_stripped_object_cyclomatic_delta']}`",
-        f"- **40-Kernel Constant Exposure Audit (`{const_c['kernels_with_hex_literals']}` kernels with hex literals):** `{const_c['recovered_from_stripped_objects']}/{const_c['total_constants_found']}` recovered (`{const_c['corpus_constant_exposure_rate']}` exposure rate)",
+        f"- **CFG Ground-Truth Validation vs `{cfg_val['reference_tool']}`:** LLVM `.dot` BB expansion `+{cfg_val['avg_llvm_dot_bb_expansion_pct']}%` | MAE delta `{cfg_val['mae_bb_delta_dot_vs_stripped_native']}` BBs | Pearson `r={cfg_val['pearson_r_dot_vs_native_bb_counts']}` across 80 IR/native pairs",
+        f"- **40-Kernel Constant Exposure Audit (`{const_c['kernels_with_hex_literals']}` kernels with hex literals):** `{const_c['recovered_from_stripped_objects']}/{const_c['total_constants_found']}` recovered (`{const_c['corpus_constant_exposure_rate']}` exposure rate after entry-hoisted XOR blinding)",
         f"- **LLVM `opt -O3` Recovery (`expression_recovery_rate` / `cfg_simplification_rate` / `survival_ratio`):** `{deobf['avg_expression_recovery_rate']}` / `{deobf['avg_cfg_simplification_rate']}` / `{deobf['avg_post_o3_ir_survival_ratio']}`",
         f"- **Structural SSA MBA Pattern Oracle Hits (Pre-O3 -> Post-O3 Residual):** `{re_wf['mba_pattern_oracle_summary']['pre_o3_matched_mba_and_opaque_patterns']}` → `{re_wf['mba_pattern_oracle_summary']['post_o3_residual_matched_patterns']}`",
-        f"- **Z3 SMT MBA Oracle:** {z3_line}",
+        f"- **Z3 SMT IR & MBA Oracle:** {z3_line}",
         f"- **External Headless Decompiler (`{ext['engine']}`):** {ext_line}",
         "",
         "| Structural IR Classifier | Baseline Acc | Post-Mirage Acc | Post-`opt -O3` Acc |",

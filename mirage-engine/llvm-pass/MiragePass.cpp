@@ -17,6 +17,7 @@
 
 #include <cstdlib>
 #include <fstream>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -60,6 +61,7 @@ public:
     IRStats before = collectModuleStats(M);
     unsigned mbaRewrites = 0;
     unsigned opaquePredicates = 0;
+    unsigned constantBlinds = 0;
     unsigned skippedHotLoopOps = 0;
 
     std::string profile = "full";
@@ -67,6 +69,10 @@ public:
       profile = envProf;
     }
     const bool selectiveMode = (profile == "balanced" || profile == "selective" || profile == "low-overhead");
+    bool blindConstants = true;
+    if (const char *envBlind = std::getenv("MIRAGE_BLIND_CONSTANTS")) {
+      blindConstants = (std::string(envBlind) != "0");
+    }
     unsigned globalMbaBudget = selectiveMode ? 32u : 192u;
     if (const char *envBudget = std::getenv("MIRAGE_MBA_BUDGET")) {
       int parsed = std::atoi(envBudget);
@@ -96,24 +102,177 @@ public:
       }
     }
 
+    unsigned fnIndex = 0;
     for (Function &F : M) {
       if (F.isDeclaration() || F.empty())
         continue;
       if (F.getName().starts_with("__mirage_"))
         continue;
+      fnIndex++;
 
       DominatorTree DT(F);
       LoopInfo LI;
       LI.analyze(DT);
       const bool fnIsHotCallee = calledInLoop.count(&F) > 0;
 
+      // 1. Insert opaque CFG diamond at Entry first (before MBA/constant blinding) so
+      // Entry terminator stays intact and no Instruction* pointer can be invalidated by MBA erasure.
+      BasicBlock &Entry = F.getEntryBlock();
+      if (!(selectiveMode && fnIsHotCallee)) {
+        auto SplitIt = Entry.getFirstNonPHIOrDbgOrAlloca();
+        if (SplitIt != Entry.end() && !isa<LandingPadInst>(&*SplitIt)) {
+          Instruction *SplitPt = &*SplitIt;
+          BasicBlock *RealBody = Entry.splitBasicBlock(SplitPt, "mirage.real");
+          BasicBlock *DecoyBB = BasicBlock::Create(M.getContext(), "mirage.decoy", &F);
+          BasicBlock *DecoyTrap = BasicBlock::Create(M.getContext(), "mirage.decoy.sub", &F);
+
+          Entry.getTerminator()->eraseFromParent();
+          IRBuilder<> EB(&Entry);
+          Type *I32 = Type::getInt32Ty(M.getContext());
+          AllocaInst *VolatileSeed = EB.CreateAlloca(I32, nullptr, "mirage.seed");
+          EB.CreateAlignedStore(ConstantInt::get(I32, 42), VolatileSeed, Align(4), /*isVolatile=*/true);
+          Value *V = EB.CreateAlignedLoad(I32, VolatileSeed, Align(4), /*isVolatile=*/true, "mirage.v");
+          Value *VPlus1 = EB.CreateAdd(V, ConstantInt::get(I32, 1), "mirage.vp1");
+          Value *Prod = EB.CreateMul(V, VPlus1, "mirage.prod");
+          Value *Parity = EB.CreateAnd(Prod, ConstantInt::get(I32, 1), "mirage.parity");
+          Value *AlwaysTrue = EB.CreateICmpEQ(Parity, ConstantInt::get(I32, 0), "mirage.opaque");
+          EB.CreateCondBr(AlwaysTrue, RealBody, DecoyBB);
+
+          IRBuilder<> DB(DecoyBB);
+          Value *DecoyMix = DB.CreateXor(V, ConstantInt::get(I32, 0x5A5A5A5A), "mirage.decoy_mix");
+          DB.CreateAlignedStore(DecoyMix, VolatileSeed, Align(4), /*isVolatile=*/true);
+          Value *DecoyParity = DB.CreateAnd(DecoyMix, ConstantInt::get(I32, 1), "mirage.dpar");
+          Value *DecoyCond = DB.CreateICmpEQ(DecoyParity, ConstantInt::get(I32, 0), "mirage.dcond");
+          DB.CreateCondBr(DecoyCond, DecoyTrap, RealBody);
+
+          IRBuilder<> DT_B(DecoyTrap);
+          Value *DecoyTrapVal = DT_B.CreateAdd(DecoyMix, ConstantInt::get(I32, 0x13579BDF), "mirage.dtrap");
+          DT_B.CreateAlignedStore(DecoyTrapVal, VolatileSeed, Align(4), /*isVolatile=*/true);
+          DT_B.CreateBr(RealBody);
+
+          opaquePredicates++;
+        }
+      }
+
+      // 2. Entry-hoisted constant blinding for non-trivial 32/64-bit integer literals.
+      // Static alloca goes at Entry.begin(); mask load & blinded shares go at FirstNonAlloca
+      // so every user instruction in Entry (split or unsplit) and all successors are dominated.
+      auto FirstNonAllocaIt = Entry.getFirstNonPHIOrDbgOrAlloca();
+      if (blindConstants && FirstNonAllocaIt != Entry.end() && !isa<LandingPadInst>(&*FirstNonAllocaIt)) {
+        std::vector<std::pair<Instruction *, unsigned>> blindTargets;
+        for (BasicBlock &BB : F) {
+          if (BB.getName().starts_with("mirage.decoy"))
+            continue;
+          for (Instruction &I : BB) {
+            if (I.getName().starts_with("mirage."))
+              continue;
+            if (auto *BinOp = dyn_cast<BinaryOperator>(&I)) {
+              unsigned opCount = BinOp->isShift() ? 1u : 2u;
+              for (unsigned opIdx = 0; opIdx < opCount; opIdx++) {
+                if (auto *CI = dyn_cast<ConstantInt>(BinOp->getOperand(opIdx))) {
+                  unsigned bw = CI->getBitWidth();
+                  if ((bw == 32 || bw == 64) && CI->getValue().abs().ugt(4095u)) {
+                    blindTargets.emplace_back(BinOp, opIdx);
+                  }
+                }
+              }
+            } else if (auto *IC = dyn_cast<ICmpInst>(&I)) {
+              for (unsigned opIdx = 0; opIdx < 2; opIdx++) {
+                if (auto *CI = dyn_cast<ConstantInt>(IC->getOperand(opIdx))) {
+                  unsigned bw = CI->getBitWidth();
+                  if ((bw == 32 || bw == 64) && CI->getValue().abs().ugt(4095u)) {
+                    blindTargets.emplace_back(IC, opIdx);
+                  }
+                }
+              }
+            } else if (auto *SI = dyn_cast<StoreInst>(&I)) {
+              if (!SI->isVolatile()) {
+                if (auto *CI = dyn_cast<ConstantInt>(SI->getValueOperand())) {
+                  unsigned bw = CI->getBitWidth();
+                  if ((bw == 32 || bw == 64) && CI->getValue().abs().ugt(4095u)) {
+                    blindTargets.emplace_back(SI, 0);
+                  }
+                }
+              }
+            } else if (auto *Sel = dyn_cast<SelectInst>(&I)) {
+              for (unsigned opIdx = 1; opIdx <= 2; opIdx++) {
+                if (auto *CI = dyn_cast<ConstantInt>(Sel->getOperand(opIdx))) {
+                  unsigned bw = CI->getBitWidth();
+                  if ((bw == 32 || bw == 64) && CI->getValue().abs().ugt(4095u)) {
+                    blindTargets.emplace_back(Sel, opIdx);
+                  }
+                }
+              }
+            } else if (auto *PN = dyn_cast<PHINode>(&I)) {
+              for (unsigned opIdx = 0; opIdx < PN->getNumIncomingValues(); opIdx++) {
+                if (auto *CI = dyn_cast<ConstantInt>(PN->getIncomingValue(opIdx))) {
+                  unsigned bw = CI->getBitWidth();
+                  if ((bw == 32 || bw == 64) && CI->getValue().abs().ugt(4095u)) {
+                    blindTargets.emplace_back(PN, opIdx);
+                  }
+                }
+              }
+            } else if (auto *CB_I = dyn_cast<CallBase>(&I)) {
+              Function *Callee = CB_I->getCalledFunction();
+              if (Callee && !Callee->isIntrinsic() && !Callee->isVarArg()) {
+                for (unsigned opIdx = 0; opIdx < CB_I->arg_size(); opIdx++) {
+                  if (auto *CI = dyn_cast<ConstantInt>(CB_I->getArgOperand(opIdx))) {
+                    unsigned bw = CI->getBitWidth();
+                    if ((bw == 32 || bw == 64) && CI->getValue().abs().ugt(4095u)) {
+                      blindTargets.emplace_back(CB_I, opIdx);
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        if (!blindTargets.empty()) {
+          uint64_t seedMask = 0x5A3C96E1A55A3C96ULL ^ (static_cast<uint64_t>(fnIndex) * 0x9E3779B97F4A7C15ULL);
+          Type *I64 = Type::getInt64Ty(M.getContext());
+          IRBuilder<> AB(&*Entry.begin());
+          AllocaInst *MaskSlot = AB.CreateAlloca(I64, nullptr, "mirage.cmask");
+          IRBuilder<> CB(&*FirstNonAllocaIt);
+          CB.CreateAlignedStore(ConstantInt::get(I64, seedMask), MaskSlot, Align(8), /*isVolatile=*/true);
+          Value *Mask64 = CB.CreateAlignedLoad(I64, MaskSlot, Align(8), /*isVolatile=*/true, "mirage.maskv");
+          Value *Mask32 = CB.CreateTrunc(Mask64, Type::getInt32Ty(M.getContext()), "mirage.mask32");
+
+          std::map<std::pair<unsigned, uint64_t>, Value *> shareCache;
+          for (auto &[InstPtr, opIdx] : blindTargets) {
+            auto *CI = cast<ConstantInt>(InstPtr->getOperand(opIdx));
+            unsigned bw = CI->getBitWidth();
+            uint64_t uval = CI->getZExtValue();
+            auto key = std::make_pair(bw, uval);
+            Value *&cached = shareCache[key];
+            if (!cached) {
+              uint64_t effMask = (bw == 32) ? (seedMask & 0xFFFFFFFFULL) : seedMask;
+              Constant *ShareConst = ConstantInt::get(CI->getType(), uval ^ effMask);
+              Value *UseMask = (bw == 32) ? Mask32 : Mask64;
+              cached = CB.CreateXor(ShareConst, UseMask, "mirage.blindc");
+            }
+            InstPtr->setOperand(opIdx, cached);
+            constantBlinds++;
+          }
+        }
+      }
+
+      // 3. Collect MBA rewrite candidates (skipping MiragePass synthetic decoy/setup blocks & hot loops in balanced mode).
+      DominatorTree DT2(F);
+      LoopInfo LI2;
+      LI2.analyze(DT2);
+
       std::vector<BinaryOperator *> addOps;
       std::vector<BinaryOperator *> subOps;
       std::vector<BinaryOperator *> xorOps;
 
       for (BasicBlock &BB : F) {
-        bool inLoop = LI.getLoopDepth(&BB) > 0;
+        if (BB.getName().starts_with("mirage.decoy"))
+          continue;
+        bool inLoop = LI2.getLoopDepth(&BB) > 0;
         for (Instruction &I : BB) {
+          if (I.getName().starts_with("mirage."))
+            continue;
           auto *BinOp = dyn_cast<BinaryOperator>(&I);
           if (!BinOp || !BinOp->getType()->isIntegerTy())
             continue;
@@ -134,7 +293,6 @@ public:
       }
 
       // Apply MBA identity: a + b == (a ^ b) + ((a & b) << 1)
-      // Bound total rewrites via configurable budget.
       for (BinaryOperator *Add : addOps) {
         if (mbaRewrites >= globalMbaBudget)
           break;
@@ -181,49 +339,6 @@ public:
         Xor->eraseFromParent();
         mbaRewrites++;
       }
-
-      // Insert an opaque diamond at entry of non-hot-loop functions (or all functions in full mode).
-      // DecoyBB includes a volatile side-effect on an unreachable local slot so backend
-      // BranchFolding cannot collapse the CFG block back into RealBody.
-      if (!(selectiveMode && fnIsHotCallee) &&
-          F.size() >= 1 && F.getEntryBlock().getFirstInsertionPt() != F.getEntryBlock().end()) {
-        BasicBlock &Entry = F.getEntryBlock();
-        auto SplitIt = Entry.getFirstNonPHIOrDbgOrAlloca();
-        if (SplitIt != Entry.end() && !isa<LandingPadInst>(&*SplitIt)) {
-          Instruction *SplitPt = &*SplitIt;
-          BasicBlock *RealBody = Entry.splitBasicBlock(SplitPt, "mirage.real");
-          BasicBlock *DecoyBB = BasicBlock::Create(M.getContext(), "mirage.decoy", &F);
-          BasicBlock *DecoyTrap = BasicBlock::Create(M.getContext(), "mirage.decoy.sub", &F);
-
-          // Remove the unconditional branch added by splitBasicBlock and replace with conditional.
-          Entry.getTerminator()->eraseFromParent();
-          IRBuilder<> EB(&Entry);
-          Type *I32 = Type::getInt32Ty(M.getContext());
-          AllocaInst *VolatileSeed = EB.CreateAlloca(I32, nullptr, "mirage.seed");
-          EB.CreateAlignedStore(ConstantInt::get(I32, 42), VolatileSeed, Align(4), /*isVolatile=*/true);
-          Value *V = EB.CreateAlignedLoad(I32, VolatileSeed, Align(4), /*isVolatile=*/true, "mirage.v");
-          Value *VPlus1 = EB.CreateAdd(V, ConstantInt::get(I32, 1), "mirage.vp1");
-          Value *Prod = EB.CreateMul(V, VPlus1, "mirage.prod");
-          Value *Parity = EB.CreateAnd(Prod, ConstantInt::get(I32, 1), "mirage.parity");
-          Value *AlwaysTrue = EB.CreateICmpEQ(Parity, ConstantInt::get(I32, 0), "mirage.opaque");
-          EB.CreateCondBr(AlwaysTrue, RealBody, DecoyBB);
-
-          // Unreachable decoy diamond with volatile perturbation so machine CFG preserves blocks & edges.
-          IRBuilder<> DB(DecoyBB);
-          Value *DecoyMix = DB.CreateXor(V, ConstantInt::get(I32, 0x5A5A5A5A), "mirage.decoy_mix");
-          DB.CreateAlignedStore(DecoyMix, VolatileSeed, Align(4), /*isVolatile=*/true);
-          Value *DecoyParity = DB.CreateAnd(DecoyMix, ConstantInt::get(I32, 1), "mirage.dpar");
-          Value *DecoyCond = DB.CreateICmpEQ(DecoyParity, ConstantInt::get(I32, 0), "mirage.dcond");
-          DB.CreateCondBr(DecoyCond, DecoyTrap, RealBody);
-
-          IRBuilder<> DT_B(DecoyTrap);
-          Value *DecoyTrapVal = DT_B.CreateAdd(DecoyMix, ConstantInt::get(I32, 0x13579BDF), "mirage.dtrap");
-          DT_B.CreateAlignedStore(DecoyTrapVal, VolatileSeed, Align(4), /*isVolatile=*/true);
-          DT_B.CreateBr(RealBody);
-
-          opaquePredicates++;
-        }
-      }
     }
 
     IRStats after = collectModuleStats(M);
@@ -242,7 +357,8 @@ public:
         ",\"instructions\":" + std::to_string(after.instructions) +
         ",\"branches\":" + std::to_string(after.branches) + "}," +
         "\"transforms\":{\"mba_rewrites\":" + std::to_string(mbaRewrites) +
-        ",\"opaque_predicates\":" + std::to_string(opaquePredicates) + "}}";
+        ",\"opaque_predicates\":" + std::to_string(opaquePredicates) +
+        ",\"constant_blinds\":" + std::to_string(constantBlinds) + "}}";
 
     if (const char *reportPath = std::getenv("MIRAGE_REPORT_PATH")) {
       std::ofstream out(reportPath, std::ios::app);

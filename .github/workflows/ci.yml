@@ -10,6 +10,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  attestations: write
 
 concurrency:
   group: pages
@@ -54,12 +55,20 @@ jobs:
         run: |
           python3 mirage-engine/tests/fuzz_equivalence.py
           python3 mirage-engine/tests/test_mirage.py
-          python3 mirage-engine/analysis/adversarial_eval.py >/dev/null
-          python3 mirage-engine/analysis/deobfuscation_eval.py >/dev/null
-          python3 mirage-engine/analysis/re_workflow_eval.py >/dev/null
           python3 benchmarks/run_suite.py >/dev/null
+          cat docs/benchmark-report.md
           python3 benchmarks/verify_artifact.py
           python3 scripts/demo.py
+
+      - name: Attest signed benchmark artifacts via GitHub OIDC Sigstore
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            benchmarks/latest_results.json
+            benchmarks/latest_results.manifest.json
+            docs/benchmark-report.md
+            dashboard/benchmarks.json
 
       - name: Upload signed benchmark artifacts & updated dashboard
         uses: actions/upload-artifact@v4
@@ -88,8 +97,11 @@ jobs:
           name: sentinelcore-signed-benchmarks
           path: ci-artifacts
 
-      - name: Sync CI benchmarks JSON for Pages
-        run: cp ci-artifacts/dashboard/benchmarks.json dashboard/benchmarks.json
+      - name: Sync CI benchmarks, manifest & report for Pages
+        run: |
+          cp ci-artifacts/dashboard/benchmarks.json dashboard/benchmarks.json
+          cp ci-artifacts/benchmarks/latest_results.manifest.json dashboard/latest_results.manifest.json
+          cp ci-artifacts/docs/benchmark-report.md dashboard/benchmark-report.md
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

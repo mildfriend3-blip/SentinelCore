@@ -17,6 +17,7 @@ MIRAGE_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = MIRAGE_DIR.parent
 PLUGIN_PATH = MIRAGE_DIR / "libMirageCC.so"
 SAMPLES_DIR = MIRAGE_DIR / "benchmarks" / "samples"
+WORKLOADS_DIR = MIRAGE_DIR / "benchmarks" / "workloads"
 
 if str(MIRAGE_DIR / "analysis") not in sys.path:
     sys.path.insert(0, str(MIRAGE_DIR / "analysis"))
@@ -181,8 +182,11 @@ def benchmark_sample(
 
 def run_all(opt_levels: tuple[str, ...] = ("-O0", "-O2", "-O3")) -> dict[str, Any]:
     samples = sorted(SAMPLES_DIR.glob("*.c"))
+    workloads = sorted(WORKLOADS_DIR.glob("*.c")) if WORKLOADS_DIR.exists() else []
     primary_results = [benchmark_sample(s, opt_level="-O2", runs=15, warmup=2, profile="full") for s in samples]
     selective_results = [benchmark_sample(s, opt_level="-O2", runs=9, warmup=2, profile="balanced") for s in samples]
+    workload_full = [benchmark_sample(w, opt_level="-O2", runs=7, warmup=1, profile="full") for w in workloads]
+    workload_bal = [benchmark_sample(w, opt_level="-O2", runs=7, warmup=1, profile="balanced") for w in workloads]
     matrix_results = []
     for opt in opt_levels:
         for s in samples:
@@ -191,9 +195,15 @@ def run_all(opt_levels: tuple[str, ...] = ("-O0", "-O2", "-O3")) -> dict[str, An
     return {
         "engine": "MirageCC",
         "plugin": str(PLUGIN_PATH.resolve().relative_to(REPO_ROOT.resolve())),
-        "all_behaviours_preserved": all(r["behaviour_preserved"] for r in matrix_results + selective_results),
+        "all_behaviours_preserved": all(
+            r["behaviour_preserved"] for r in matrix_results + selective_results + workload_full + workload_bal
+        ),
         "samples": primary_results,
         "selective_balanced_samples": selective_results,
+        "realistic_workloads": {
+            "full": workload_full,
+            "balanced": workload_bal,
+        },
         "optimization_matrix": matrix_results,
     }
 

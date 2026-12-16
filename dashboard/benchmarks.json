@@ -1,0 +1,106 @@
+{
+  "generated_at_epoch": 1797419517.2645173,
+  "halflife": {
+    "engine": "HalfLifeFS",
+    "audit_chain_valid": true,
+    "checked_audit_events": 12,
+    "payload_benchmarks": [
+      {
+        "plaintext_bytes": 256,
+        "ciphertext_bytes": 272,
+        "storage_overhead_bytes": 16,
+        "encrypt_ms": 11.641,
+        "decrypt_ms": 5.442,
+        "erase_and_verify_ms": 12.651,
+        "deletion_verified": true
+      },
+      {
+        "plaintext_bytes": 4096,
+        "ciphertext_bytes": 4112,
+        "storage_overhead_bytes": 16,
+        "encrypt_ms": 9.97,
+        "decrypt_ms": 5.098,
+        "erase_and_verify_ms": 15.977,
+        "deletion_verified": true
+      },
+      {
+        "plaintext_bytes": 65536,
+        "ciphertext_bytes": 65552,
+        "storage_overhead_bytes": 16,
+        "encrypt_ms": 10.309,
+        "decrypt_ms": 4.371,
+        "erase_and_verify_ms": 15.559,
+        "deletion_verified": true
+      }
+    ]
+  },
+  "mirage": {
+    "engine": "MirageCC",
+    "plugin": "/data/data/com.termux/files/home/.gemini/antigravity-cli/scratch/SentinelCore/mirage-engine/libMirageCC.so",
+    "all_behaviours_preserved": true,
+    "samples": [
+      {
+        "sample": "crc_checksum.c",
+        "behaviour_preserved": true,
+        "baseline_output": "checksum=685afbc4",
+        "mirage_output": "checksum=685afbc4",
+        "baseline_size_bytes": 6136,
+        "mirage_size_bytes": 6232,
+        "binary_size_overhead_pct": 1.56,
+        "baseline_avg_ms": 9.324,
+        "mirage_avg_ms": 11.914,
+        "execution_time_overhead_pct": 27.78,
+        "ir_metrics": {
+          "module": "/data/data/com.termux/files/home/.gemini/antigravity-cli/scratch/SentinelCore/mirage-engine/benchmarks/samples/crc_checksum.c",
+          "before": {
+            "functions": 1,
+            "basic_blocks": 3,
+            "instructions": 21,
+            "branches": 2
+          },
+          "after": {
+            "functions": 1,
+            "basic_blocks": 5,
+            "instructions": 50,
+            "branches": 4
+          },
+          "transforms": {
+            "mba_rewrites": 8,
+            "opaque_predicates": 1
+          }
+        }
+      },
+      {
+        "sample": "license_verify.c",
+        "behaviour_preserved": true,
+        "baseline_output": "verified=50000",
+        "mirage_output": "verified=50000",
+        "baseline_size_bytes": 6296,
+        "mirage_size_bytes": 6344,
+        "binary_size_overhead_pct": 0.76,
+        "baseline_avg_ms": 8.085,
+        "mirage_avg_ms": 8.804,
+        "execution_time_overhead_pct": 8.89,
+        "ir_metrics": {
+          "module": "/data/data/com.termux/files/home/.gemini/antigravity-cli/scratch/SentinelCore/mirage-engine/benchmarks/samples/license_verify.c",
+          "before": {
+            "functions": 1,
+            "basic_blocks": 3,
+            "instructions": 40,
+            "branches": 2
+          },
+          "after": {
+            "functions": 1,
+            "basic_blocks": 5,
+            "instructions": 52,
+            "branches": 4
+          },
+          "transforms": {
+            "mba_rewrites": 1,
+            "opaque_predicates": 1
+          }
+        }
+      }
+    ]
+  }
+}

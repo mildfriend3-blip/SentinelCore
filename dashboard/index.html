@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SentinelCore — Control Center</title>
+  <style>
+    :root {
+      --bg: #0b101b;
+      --panel: #121a2b;
+      --panel-2: #182238;
+      --border: #253352;
+      --text: #e6edf7;
+      --muted: #8ea0be;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      background: rgba(18, 26, 43, 0.9);
+      backdrop-filter: blur(8px);
+      padding: 16px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .shield {
+      width: 34px; height: 34px; border-radius: 8px;
+      background: linear-gradient(135deg, #0284c7, #22c55e);
+      display: grid; place-items: center; font-weight: 800; color: #04101d;
+    }
+    .badge {
+      font-size: 12px; padding: 4px 10px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
+    }
+    .badge.ok { border-color: rgba(34,197,94,.4); color: var(--green); }
+    .badge.warn { border-color: rgba(245,158,11,.4); color: var(--amber); }
+    main { max-width: 1220px; margin: 0 auto; padding: 24px; display: grid; gap: 20px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    .card h2, .card h3 { margin: 0 0 12px; font-size: 16px; letter-spacing: .01em; }
+    .kpi-val { font-size: 28px; font-weight: 700; font-family: var(--mono); }
+    .kpi-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    input, select, textarea {
+      width: 100%; padding: 9px 11px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+      font-family: inherit; font-size: 14px; margin-bottom: 10px;
+    }
+    textarea { min-height: 76px; font-family: var(--mono); font-size: 13px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    button {
+      cursor: pointer; border: 1px solid var(--border); background: var(--panel-2);
+      color: var(--text); padding: 8px 13px; border-radius: 8px; font-weight: 600; font-size: 13px;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #0284c7; border-color: #0284c7; color: #fff; }
+    button.danger { background: rgba(239,68,68,.15); border-color: rgba(239,68,68,.5); color: #fca5a5; }
+    button.success { background: rgba(34,197,94,.15); border-color: rgba(34,197,94,.5); color: #86efac; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; }
+    code, .mono { font-family: var(--mono); font-size: 12px; }
+    .status-pill {
+      display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+    }
+    .status-ACTIVE { background: rgba(34,197,94,.16); color: var(--green); }
+    .status-ERASED { background: rgba(239,68,68,.16); color: #fca5a5; }
+    .output-box {
+      background: #070b13; border: 1px solid var(--border); border-radius: 8px;
+      padding: 12px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap;
+      max-height: 220px; overflow: auto; color: #cbd5e1;
+    }
+    .bar-wrap { background: #0b1220; border-radius: 6px; height: 10px; overflow: hidden; margin-top: 4px; }
+    .bar-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--green)); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="shield">SC</div>
+      <div>
+        <div style="font-weight:700;font-size:17px;">SentinelCore Control Center</div>
+        <div style="font-size:12px;color:var(--muted);">HalfLifeFS Cryptographic Retention + MirageCC Compiler Resilience</div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <span id="modeBadge" class="badge">Detecting backend...</span>
+      <span id="chainBadge" class="badge">Audit Chain: --</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="grid-3">
+      <div class="card">
+        <div class="kpi-label">Active Protected Records</div>
+        <div id="kpiActive" class="kpi-val">0</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Cryptographically Erased</div>
+        <div id="kpiErased" class="kpi-val">0</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">MirageCC Behaviour Preserved</div>
+        <div id="kpiMirage" class="kpi-val">--</div>
+      </div>
+    </section>
+
+    <section class="grid-2">
+      <div class="card">
+        <h2>HalfLifeFS — Create Protected Record</h2>
+        <label for="recLabel">Record Label</label>
+        <input id="recLabel" value="dpdp-consent-sample" />
+        <label for="recPolicy">Retention Policy</label>
+        <select id="recPolicy">
+          <option value="ephemeral-10s">ephemeral-10s (10s live demo)</option>
+          <option value="session-1h">session-1h (1h)</option>
+          <option value="dpdp-consent-30d">dpdp-consent-30d (30d)</option>
+          <option value="audit-365d">audit-365d (365d)</option>
+        </select>
+        <label for="recContent">Sensitive Payload (encrypted with per-record AES-256-GCM DEK)</label>
+        <textarea id="recContent">user_id=1042; consent=analytics_v2; region=IN-DPDP</textarea>
+        <div class="btn-row">
+          <button class="primary" onclick="createRecord()">Encrypt &amp; Store Record</button>
+          <button onclick="expireSweep()">Run TTL Expiry Sweep</button>
+          <button onclick="refreshAll()">Refresh State</button>
+        </div>
+        <div style="margin-top:12px;">
+          <div class="kpi-label" style="margin-bottom:4px;">Action Console</div>
+          <div id="consoleOut" class="output-box">Ready.</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>MirageCC — LLVM 21 Pass Benchmarks</h2>
+        <div class="btn-row" style="margin-bottom:12px;">
+          <button class="primary" onclick="runBenchmarks()">Run Live Benchmark Suite</button>
+        </div>
+        <div id="mirageBenchArea" style="display:grid;gap:10px;">Loading benchmark metrics...</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Protected Records &amp; Deletion Verification</h2>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Record ID</th>
+              <th>Label</th>
+              <th>Policy</th>
+              <th>Status</th>
+              <th>TTL Rem.</th>
+              <th>Ciphertext SHA-256</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="recordsBody">
+            <tr><td colspan="7" style="color:var(--muted);">No records yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Tamper-Evident SHA-256 Audit Ledger</h2>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Seq</th>
+              <th>Timestamp</th>
+              <th>Event</th>
+              <th>Record</th>
+              <th>Actor</th>
+              <th>Entry Hash</th>
+            </tr>
+          </thead>
+          <tbody id="auditBody">
+            <tr><td colspan="6" style="color:var(--muted);">No audit events yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let apiMode = false;
+    // Browser-side fallback vault for GitHub Pages static preview mode
+    const demoState = {
+      records: [],
+      audit: [],
+      benchmarks: null,
+    };
+
+    function logConsole(obj) {
+      document.getElementById("consoleOut").textContent =
+        typeof obj === "string" ? obj : JSON.stringify(obj, null, 2);
+    }
+
+    async function sha256Hex(str) {
+      const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    async function detectBackend() {
+      try {
+        const res = await fetch("/api/health");
+        if (res.ok) {
+          apiMode = true;
+          const b = document.getElementById("modeBadge");
+          b.textContent = "Live Backend Connected";
+          b.className = "badge ok";
+          return true;
+        }
+      } catch (_) {}
+      apiMode = false;
+      const b = document.getElementById("modeBadge");
+      b.textContent = "Static Preview Mode (WebCrypto Demo)";
+      b.className = "badge warn";
+      try {
+        const br = await fetch("./benchmarks.json");
+        if (br.ok) demoState.benchmarks = await br.json();
+      } catch (_) {}
+      return false;
+    }
+
+    async function demoAppendAudit(eventType, recordId, details) {
+      const prev = demoState.audit.length ? demoState.audit[0].entry_hash : "0".repeat(64);
+      const ts = new Date().toISOString();
+      const entryHash = await sha256Hex(JSON.stringify({ ts, eventType, recordId, details, prev }));
+      demoState.audit.unshift({
+        seq: demoState.audit.length + 1,
+        timestamp: ts,
+        event_type: eventType,
+        record_id: recordId,
+        actor: "browser-demo",
+        details,
+        prev_hash: prev,
+        entry_hash: entryHash,
+      });
+    }
+
+    async function createRecord() {
+      const label = document.getElementById("recLabel").value.trim() || "record";
+      const policy_id = document.getElementById("recPolicy").value;
+      const content = document.getElementById("recContent").value;
+
+      if (apiMode) {
+        const r = await fetch("/api/records", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ label, policy_id, content }),
+        });
+        const data = await r.json();
+        logConsole(data);
+        await refreshAll();
+        return;
+      }
+
+      const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(content));
+      const ctHex = await sha256Hex(String.fromCharCode(...new Uint8Array(ct).slice(0, 32)));
+      const ttl = policy_id === "ephemeral-10s" ? 10 : 3600;
+      const rec = {
+        record_id: "rec_" + crypto.randomUUID().replace(/-/g, "").slice(0, 12),
+        label,
+        policy_id,
+        status: "ACTIVE",
+        legal_hold: false,
+        expires_at: Date.now() / 1000 + ttl,
+        ttl_remaining_seconds: ttl,
+        ciphertext_sha256: ctHex,
+        _key: key,
+        _iv: iv,
+        _ct: ct,
+      };
+      demoState.records.unshift(rec);
+      await demoAppendAudit("RECORD_CREATED", rec.record_id, { label, policy_id });
+      logConsole({ record: { ...rec, _key: "[CryptoKey AES-256-GCM]" } });
+      renderDemo();
+    }
+
+    async function readRec(id) {
+      if (apiMode) {
+        const r = await fetch(`/api/records/${id}/read`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        logConsole(await r.json());
+        await refreshAll();
+        return;
+      }
+      const rec = demoState.records.find(x => x.record_id === id);
+      if (!rec || rec.status === "ERASED" || !rec._key) {
+        logConsole({ error: `Key for ${id} destroyed`, code: "RECORD_EXPIRED" });
+        return;
+      }
+      const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: rec._iv }, rec._key, rec._ct);
+      logConsole({ record_id: id, content: new TextDecoder().decode(pt) });
+    }
+
+    async function destroyRec(id) {
+      if (apiMode) {
+        const r = await fetch(`/api/records/${id}/destroy`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        logConsole(await r.json());
+        await refreshAll();
+        return;
+      }
+      const rec = demoState.records.find(x => x.record_id === id);
+      if (!rec) return;
+      rec._key = null;
+      rec.status = "ERASED";
+      const verification = { record_id: id, verified: true, key_destroyed_flag: true, ciphertext_unrecoverable: true };
+      await demoAppendAudit("KEY_DESTROYED", id, verification);
+      logConsole({ verification });
+      renderDemo();
+    }
+
+    async function toggleHold(id, hold) {
+      if (apiMode) {
+        const r = await fetch(`/api/records/${id}/hold`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ hold }),
+        });
+        logConsole(await r.json());
+        await refreshAll();
+        return;
+      }
+      const rec = demoState.records.find(x => x.record_id === id);
+      if (rec) rec.legal_hold = hold;
+      renderDemo();
+    }
+
+    async function expireSweep() {
+      if (apiMode) {
+        const r = await fetch("/api/expire", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        logConsole(await r.json());
+        await refreshAll();
+        return;
+      }
+      const now = Date.now() / 1000;
+      let count = 0;
+      for (const rec of demoState.records) {
+        if (rec.status === "ACTIVE" && !rec.legal_hold && rec.expires_at <= now) {
+          rec._key = null;
+          rec.status = "ERASED";
+          count++;
+        }
+      }
+      logConsole({ erased_count: count });
+      renderDemo();
+    }
+
+    async function runBenchmarks() {
+      if (apiMode) {
+        logConsole("Running HalfLifeFS + MirageCC benchmarks...");
+        const r = await fetch("/api/benchmarks/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        const data = await r.json();
+        renderBenchmarks(data);
+        logConsole("Benchmarks completed.");
+      } else {
+        logConsole("Static preview shows pre-recorded CI benchmarks. Run `python3 backend/server.py` for live compilation.");
+      }
+    }
+
+    function renderBenchmarks(data) {
+      const el = document.getElementById("mirageBenchArea");
+      if (!data || !data.mirage) {
+        el.innerHTML = "<div style='color:var(--muted)'>No benchmark data yet.</div>";
+        return;
+      }
+      document.getElementById("kpiMirage").textContent = data.mirage.all_behaviours_preserved ? "100% PASS" : "FAIL";
+      el.innerHTML = data.mirage.samples.map(s => {
+        const before = s.ir_metrics?.before?.instructions ?? 0;
+        const after = s.ir_metrics?.after?.instructions ?? 0;
+        const ratio = after ? Math.min(100, Math.round((after / Math.max(before * 2, after)) * 100)) : 50;
+        return `
+          <div style="background:var(--panel-2);padding:12px;border-radius:8px;border:1px solid var(--border);">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <strong>${s.sample}</strong>
+              <span class="status-pill status-ACTIVE">${s.behaviour_preserved ? "EXACT OUTPUT MATCH" : "MISMATCH"}</span>
+            </div>
+            <div style="font-size:12px;color:var(--muted);margin-top:6px;">
+              Size overhead: <code>+${s.binary_size_overhead_pct}%</code> (${s.baseline_size_bytes}B &rarr; ${s.mirage_size_bytes}B) |
+              Runtime overhead: <code>${s.execution_time_overhead_pct}%</code> (${s.baseline_avg_ms}ms &rarr; ${s.mirage_avg_ms}ms)
+            </div>
+            <div style="font-size:12px;color:var(--muted);margin-top:4px;">
+              IR instructions: <code>${before} &rarr; ${after}</code> |
+              MBA rewrites: <code>${s.ir_metrics?.transforms?.mba_rewrites ?? 0}</code> |
+              Opaque predicates: <code>${s.ir_metrics?.transforms?.opaque_predicates ?? 0}</code>
+            </div>
+            <div class="bar-wrap"><div class="bar-fill" style="width:${ratio}%"></div></div>
+          </div>`;
+      }).join("");
+    }
+
+    function renderTables(records, auditEvents, chain) {
+      const active = records.filter(r => r.status === "ACTIVE").length;
+      const erased = records.filter(r => r.status === "ERASED").length;
+      document.getElementById("kpiActive").textContent = active;
+      document.getElementById("kpiErased").textContent = erased;
+
+      const cb = document.getElementById("chainBadge");
+      cb.textContent = chain?.valid ? `Audit Chain: VALID (${chain.checked_events})` : "Audit Chain: BROKEN";
+      cb.className = chain?.valid ? "badge ok" : "badge warn";
+
+      const rb = document.getElementById("recordsBody");
+      rb.innerHTML = records.length ? records.map(r => `
+        <tr>
+          <td><code>${r.record_id}</code></td>
+          <td>${r.label} ${r.legal_hold ? '<span class="badge warn">HOLD</span>' : ""}</td>
+          <td><code>${r.policy_id}</code></td>
+          <td><span class="status-pill status-${r.status}">${r.status}</span></td>
+          <td><code>${Math.max(0, Math.round(r.ttl_remaining_seconds ?? Math.max(0, r.expires_at - Date.now()/1000)))}s</code></td>
+          <td><code>${(r.ciphertext_sha256 || "").slice(0, 16)}...</code></td>
+          <td>
+            <div class="btn-row">
+              <button onclick="readRec('${r.record_id}')">Read</button>
+              <button onclick="toggleHold('${r.record_id}', ${!r.legal_hold})">${r.legal_hold ? "Unhold" : "Hold"}</button>
+              <button class="danger" onclick="destroyRec('${r.record_id}')">Erase Key</button>
+            </div>
+          </td>
+        </tr>`).join("") : '<tr><td colspan="7" style="color:var(--muted);">No records yet.</td></tr>';
+
+      const ab = document.getElementById("auditBody");
+      ab.innerHTML = auditEvents.length ? auditEvents.map(e => `
+        <tr>
+          <td><code>${e.seq}</code></td>
+          <td><code>${e.timestamp}</code></td>
+          <td><strong>${e.event_type}</strong></td>
+          <td><code>${e.record_id || "-"}</code></td>
+          <td>${e.actor}</td>
+          <td><code>${(e.entry_hash || "").slice(0, 20)}...</code></td>
+        </tr>`).join("") : '<tr><td colspan="6" style="color:var(--muted);">No audit events yet.</td></tr>';
+    }
+
+    function renderDemo() {
+      renderTables(demoState.records, demoState.audit, { valid: true, checked_events: demoState.audit.length });
+      if (demoState.benchmarks) renderBenchmarks(demoState.benchmarks);
+    }
+
+    async function refreshAll() {
+      if (!apiMode) { renderDemo(); return; }
+      const [recs, aud, bench] = await Promise.all([
+        fetch("/api/records").then(r => r.json()),
+        fetch("/api/audit").then(r => r.json()),
+        fetch("/api/benchmarks").then(r => r.json()),
+      ]);
+      renderTables(recs.records || [], aud.events || [], aud.chain);
+      renderBenchmarks(bench);
+    }
+
+    (async () => {
+      await detectBackend();
+      await refreshAll();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,69 @@
+name: SentinelCore CI & GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  test-and-benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python & LLVM toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm-dev
+          pip install cryptography
+
+      - name: Run HalfLifeFS unit tests
+        run: python3 halflife-engine/tests/test_halflife.py
+
+      - name: Run Control Center API tests
+        run: python3 backend/test_api.py
+
+      - name: Build MirageCC LLVM pass plugin
+        run: |
+          cd mirage-engine
+          make
+
+      - name: Run MirageCC tests & unified benchmark suite
+        run: |
+          python3 mirage-engine/tests/test_mirage.py
+          python3 benchmarks/run_suite.py
+
+  deploy-pages:
+    needs: test-and-benchmark
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload dashboard artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dashboard
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

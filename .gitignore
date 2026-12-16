@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.so
+*.o
+*.out
+.venv/
+venv/
+node_modules/
+dashboard/out/
+dashboard/.next/
+data/
+*.db
+.master.key
+*.bin
+.DS_Store

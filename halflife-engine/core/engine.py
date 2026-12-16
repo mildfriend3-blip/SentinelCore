@@ -430,6 +430,30 @@ class HalfLifeEngine:
         self.audit.append("DELETION_VERIFIED", record_id, actor, result)
         return result
 
+    def audit_crash_recovery(self, actor: str = "recovery-check") -> dict[str, Any]:
+        """Reconcile vault blobs vs DB records after an unexpected process crash."""
+        rows = self.conn.execute(
+            "SELECT record_id, status, blob_path FROM records"
+        ).fetchall()
+        expected_blobs = {Path(r[2]).name: (r[0], r[1]) for r in rows}
+        actual_blobs = {p.name for p in self.vault_dir.glob("*.bin")}
+
+        orphaned_blobs = sorted(actual_blobs - set(expected_blobs.keys()))
+        missing_active_blobs = [
+            rec_id
+            for fname, (rec_id, status) in expected_blobs.items()
+            if status == "ACTIVE" and fname not in actual_blobs
+        ]
+
+        report = {
+            "healthy": (len(orphaned_blobs) == 0 and len(missing_active_blobs) == 0),
+            "orphaned_blobs": orphaned_blobs,
+            "missing_active_blobs": missing_active_blobs,
+            "total_blobs_on_disk": len(actual_blobs),
+        }
+        self.audit.append("CRASH_RECOVERY_AUDIT", None, actor, report)
+        return report
+
     def generate_audit_report(self) -> dict[str, Any]:
         """Return a structured deletion & integrity audit report."""
         records = self.list_records()

@@ -1,0 +1,11 @@
+services:
+  sentinelcore:
+    build: .
+    ports:
+      - "8080:8080"
+    volumes:
+      - sentinelcore_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  sentinelcore_data:

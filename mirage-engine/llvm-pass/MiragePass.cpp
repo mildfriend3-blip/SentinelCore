@@ -65,6 +65,7 @@ public:
         continue;
 
       std::vector<BinaryOperator *> addOps;
+      std::vector<BinaryOperator *> subOps;
       std::vector<BinaryOperator *> xorOps;
 
       for (BasicBlock &BB : F) {
@@ -77,6 +78,8 @@ public:
             continue;
           if (BinOp->getOpcode() == Instruction::Add)
             addOps.push_back(BinOp);
+          else if (BinOp->getOpcode() == Instruction::Sub)
+            subOps.push_back(BinOp);
           else if (BinOp->getOpcode() == Instruction::Xor)
             xorOps.push_back(BinOp);
         }
@@ -97,6 +100,23 @@ public:
         Value *Repl = B.CreateAdd(XorVal, Shifted, "mirage.mba_add");
         Add->replaceAllUsesWith(Repl);
         Add->eraseFromParent();
+        mbaRewrites++;
+      }
+
+      // Apply MBA identity: a - b == (a & ~b) - (~a & b)
+      for (BinaryOperator *Sub : subOps) {
+        if (mbaRewrites >= maxMbaPerFn * 8)
+          break;
+        IRBuilder<> B(Sub);
+        Value *A = Sub->getOperand(0);
+        Value *C = Sub->getOperand(1);
+        Value *NotA = B.CreateNot(A, "mirage.nota");
+        Value *NotC = B.CreateNot(C, "mirage.notc");
+        Value *Lhs = B.CreateAnd(A, NotC, "mirage.and_nc");
+        Value *Rhs = B.CreateAnd(NotA, C, "mirage.na_and_c");
+        Value *Repl = B.CreateSub(Lhs, Rhs, "mirage.mba_sub");
+        Sub->replaceAllUsesWith(Repl);
+        Sub->eraseFromParent();
         mbaRewrites++;
       }
 

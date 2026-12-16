@@ -86,6 +86,22 @@ class TestHalfLifeEngine(unittest.TestCase):
         self.assertFalse(check["valid"])
         self.assertEqual(check["broken_at_seq"], 1)
 
+    def test_crash_recovery_audit_detects_orphaned_and_missing_blobs(self) -> None:
+        rec = self.engine.create_record("crash-target", b"important-bytes")
+        healthy = self.engine.audit_crash_recovery()
+        self.assertTrue(healthy["healthy"])
+
+        # Simulate orphan ciphertext blob left behind by an interrupted write
+        orphan = Path(self.tmp.name) / "vault" / "rec_orphan999.bin"
+        orphan.write_bytes(b"stale-ciphertext")
+        # Simulate missing active ciphertext blob
+        Path(rec["blob_path"]).unlink()
+
+        recovery = self.engine.audit_crash_recovery()
+        self.assertFalse(recovery["healthy"])
+        self.assertIn("rec_orphan999.bin", recovery["orphaned_blobs"])
+        self.assertIn(rec["record_id"], recovery["missing_active_blobs"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

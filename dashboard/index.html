@@ -408,8 +408,9 @@
             </div>
             <div style="font-size:12px;color:var(--muted);margin-top:4px;">
               IR instructions: <code>${before} &rarr; ${after}</code> |
-              MBA rewrites: <code>${s.ir_metrics?.transforms?.mba_rewrites ?? 0}</code> |
-              Opaque predicates: <code>${s.ir_metrics?.transforms?.opaque_predicates ?? 0}</code>
+              Disasm insns: <code>${s.disassembly?.baseline?.disasm_instructions ?? "?"} &rarr; ${s.disassembly?.mirage?.disasm_instructions ?? "?"}</code> |
+              MBA: <code>${s.ir_metrics?.transforms?.mba_rewrites ?? 0}</code> |
+              Opaque: <code>${s.ir_metrics?.transforms?.opaque_predicates ?? 0}</code>
             </div>
             <div class="bar-wrap"><div class="bar-fill" style="width:${ratio}%"></div></div>
           </div>`;

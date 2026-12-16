@@ -1,5 +1,5 @@
 {
-  "generated_at_epoch": 1797419517.2645173,
+  "generated_at_epoch": 1797419752.2831774,
   "halflife": {
     "engine": "HalfLifeFS",
     "audit_chain_valid": true,
@@ -9,27 +9,27 @@
         "plaintext_bytes": 256,
         "ciphertext_bytes": 272,
         "storage_overhead_bytes": 16,
-        "encrypt_ms": 11.641,
-        "decrypt_ms": 5.442,
-        "erase_and_verify_ms": 12.651,
+        "encrypt_ms": 11.861,
+        "decrypt_ms": 3.369,
+        "erase_and_verify_ms": 15.284,
         "deletion_verified": true
       },
       {
         "plaintext_bytes": 4096,
         "ciphertext_bytes": 4112,
         "storage_overhead_bytes": 16,
-        "encrypt_ms": 9.97,
-        "decrypt_ms": 5.098,
-        "erase_and_verify_ms": 15.977,
+        "encrypt_ms": 8.402,
+        "decrypt_ms": 4.801,
+        "erase_and_verify_ms": 12.633,
         "deletion_verified": true
       },
       {
         "plaintext_bytes": 65536,
         "ciphertext_bytes": 65552,
         "storage_overhead_bytes": 16,
-        "encrypt_ms": 10.309,
-        "decrypt_ms": 4.371,
-        "erase_and_verify_ms": 15.559,
+        "encrypt_ms": 13.889,
+        "decrypt_ms": 5.173,
+        "erase_and_verify_ms": 11.616,
         "deletion_verified": true
       }
     ]
@@ -47,9 +47,21 @@
         "baseline_size_bytes": 6136,
         "mirage_size_bytes": 6232,
         "binary_size_overhead_pct": 1.56,
-        "baseline_avg_ms": 9.324,
-        "mirage_avg_ms": 11.914,
-        "execution_time_overhead_pct": 27.78,
+        "baseline_avg_ms": 9.043,
+        "mirage_avg_ms": 12.341,
+        "execution_time_overhead_pct": 36.47,
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1421,
+            "disasm_instructions": 115,
+            "disasm_branches": 17
+          },
+          "mirage": {
+            "text_section_bytes": 1521,
+            "disasm_instructions": 140,
+            "disasm_branches": 17
+          }
+        },
         "ir_metrics": {
           "module": "/data/data/com.termux/files/home/.gemini/antigravity-cli/scratch/SentinelCore/mirage-engine/benchmarks/samples/crc_checksum.c",
           "before": {
@@ -78,9 +90,21 @@
         "baseline_size_bytes": 6296,
         "mirage_size_bytes": 6344,
         "binary_size_overhead_pct": 0.76,
-        "baseline_avg_ms": 8.085,
-        "mirage_avg_ms": 8.804,
-        "execution_time_overhead_pct": 8.89,
+        "baseline_avg_ms": 8.536,
+        "mirage_avg_ms": 8.522,
+        "execution_time_overhead_pct": -0.16,
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1551,
+            "disasm_instructions": 144,
+            "disasm_branches": 17
+          },
+          "mirage": {
+            "text_section_bytes": 1587,
+            "disasm_instructions": 153,
+            "disasm_branches": 17
+          }
+        },
         "ir_metrics": {
           "module": "/data/data/com.termux/files/home/.gemini/antigravity-cli/scratch/SentinelCore/mirage-engine/benchmarks/samples/license_verify.c",
           "before": {
@@ -98,6 +122,49 @@
           "transforms": {
             "mba_rewrites": 1,
             "opaque_predicates": 1
+          }
+        }
+      },
+      {
+        "sample": "sub_overflow_edge.c",
+        "behaviour_preserved": true,
+        "baseline_output": "edge_acc=d52d95cb",
+        "mirage_output": "edge_acc=d52d95cb",
+        "baseline_size_bytes": 6272,
+        "mirage_size_bytes": 6368,
+        "binary_size_overhead_pct": 1.53,
+        "baseline_avg_ms": 9.265,
+        "mirage_avg_ms": 9.723,
+        "execution_time_overhead_pct": 4.94,
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1517,
+            "disasm_instructions": 131,
+            "disasm_branches": 21
+          },
+          "mirage": {
+            "text_section_bytes": 1605,
+            "disasm_instructions": 153,
+            "disasm_branches": 21
+          }
+        },
+        "ir_metrics": {
+          "module": "/data/data/com.termux/files/home/.gemini/antigravity-cli/scratch/SentinelCore/mirage-engine/benchmarks/samples/sub_overflow_edge.c",
+          "before": {
+            "functions": 2,
+            "basic_blocks": 2,
+            "instructions": 21,
+            "branches": 0
+          },
+          "after": {
+            "functions": 2,
+            "basic_blocks": 6,
+            "instructions": 60,
+            "branches": 4
+          },
+          "transforms": {
+            "mba_rewrites": 8,
+            "opaque_predicates": 2
           }
         }
       }

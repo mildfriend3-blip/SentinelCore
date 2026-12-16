@@ -14,6 +14,11 @@ MIRAGE_DIR = Path(__file__).resolve().parents[1]
 PLUGIN_PATH = MIRAGE_DIR / "libMirageCC.so"
 SAMPLES_DIR = MIRAGE_DIR / "benchmarks" / "samples"
 
+import sys
+if str(MIRAGE_DIR / "analysis") not in sys.path:
+    sys.path.insert(0, str(MIRAGE_DIR / "analysis"))
+from disasm_metrics import analyze_binary
+
 
 def _ensure_plugin() -> Path:
     if not PLUGIN_PATH.exists():
@@ -69,6 +74,9 @@ def benchmark_sample(source_path: Path, runs: int = 8) -> dict[str, Any]:
         size_overhead_pct = round(((mir_size - base_size) / base_size) * 100.0, 2)
         time_overhead_pct = round(((mir_ms - base_ms) / max(base_ms, 0.001)) * 100.0, 2)
 
+        base_disasm = analyze_binary(base_bin)
+        mir_disasm = analyze_binary(mirage_bin)
+
         pass_metrics = {}
         if report_file.exists():
             lines = [ln.strip() for ln in report_file.read_text().splitlines() if ln.strip()]
@@ -86,6 +94,10 @@ def benchmark_sample(source_path: Path, runs: int = 8) -> dict[str, Any]:
             "baseline_avg_ms": base_ms,
             "mirage_avg_ms": mir_ms,
             "execution_time_overhead_pct": time_overhead_pct,
+            "disassembly": {
+                "baseline": base_disasm,
+                "mirage": mir_disasm,
+            },
             "ir_metrics": pass_metrics,
         }
 

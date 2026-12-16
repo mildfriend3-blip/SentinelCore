@@ -15,7 +15,7 @@ class TestMirageCC(unittest.TestCase):
     def test_mirage_preserves_behaviour_and_transforms_ir(self) -> None:
         report = run_all()
         self.assertTrue(report["all_behaviours_preserved"])
-        self.assertGreaterEqual(len(report["samples"]), 2)
+        self.assertGreaterEqual(len(report["samples"]), 3)
         for sample in report["samples"]:
             self.assertTrue(sample["behaviour_preserved"], msg=f"Mismatch in {sample['sample']}")
             ir = sample["ir_metrics"]
@@ -24,6 +24,8 @@ class TestMirageCC(unittest.TestCase):
             self.assertGreater(ir["after"]["branches"], ir["before"]["branches"])
             self.assertGreater(ir["transforms"]["opaque_predicates"], 0)
             self.assertGreater(ir["transforms"]["mba_rewrites"], 0)
+            disasm = sample.get("disassembly", {})
+            self.assertGreater(disasm["mirage"]["disasm_instructions"], disasm["baseline"]["disasm_instructions"])
 
 
 if __name__ == "__main__":

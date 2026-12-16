@@ -72,12 +72,18 @@ python3 backend/server.py
 # Open http://127.0.0.1:8080
 ```
 
+### 5. Run with Docker
+```bash
+docker compose up --build
+```
+
 ## Observed Prototype Benchmarks (aarch64 / LLVM 21.1.8)
 
 | Engine | Target | Result | Overhead |
 |---|---|---|---|
-| HalfLifeFS | 256B – 64KB payloads | Deletion verified (`InvalidTag` post-erasure), SHA-256 audit chain valid | +16B GCM tag per record |
-| MirageCC | `crc_checksum.c` | Exact output match (`checksum=685afbc4`), 8 MBA rewrites, 1 opaque predicate | +1.56% size (6136B → 6232B) |
-| MirageCC | `license_verify.c` | Exact output match (`verified=50000`), 1 MBA rewrite, 1 opaque predicate | +0.76% size (6296B → 6344B) |
+| HalfLifeFS | 256B – 64KB payloads | Deletion verified (`InvalidTag` post-erasure), SHA-256 audit chain valid, crash-recovery audit | +16B GCM tag per record |
+| MirageCC | `crc_checksum.c` | Exact output match (`checksum=685afbc4`), 8 MBA rewrites, 1 opaque predicate, disasm `115 → 140` insns | +1.56% size (6136B → 6232B) |
+| MirageCC | `license_verify.c` | Exact output match (`verified=50000`), 1 MBA rewrite, 1 opaque predicate, disasm `144 → 153` insns | +0.76% size (6296B → 6344B) |
+| MirageCC | `sub_overflow_edge.c` | Exact output match (`edge_acc=d52d95cb`), 8 MBA rewrites, 2 opaque predicates, disasm `131 → 153` insns | +1.53% size (6272B → 6368B) |
 
 > See [docs/threat-model.md](docs/threat-model.md) for explicit prototype limitations and non-claims.

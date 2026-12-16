@@ -16,6 +16,7 @@ from typing import Any
 
 from cryptography.exceptions import InvalidTag
 
+from audit.checkpoints import CheckpointSink, FileCheckpointSink, RemoteAppendCheckpointSink
 from audit.ledger import AuditLedger
 from encryption.crypto import (
     KEY_SIZE_BYTES,
@@ -37,13 +38,21 @@ class LegalHoldActiveError(PermissionError):
     """Raised when attempting to expire a record protected by an active legal hold."""
 
 
-def _default_checkpoint_path(base_dir: Path) -> Path:
+def _default_checkpoint_sink(base_dir: Path, config_dir: Path | None = None) -> CheckpointSink:
+    remote_url = os.environ.get("SENTINELCORE_CHECKPOINT_URL")
+    if remote_url:
+        return RemoteAppendCheckpointSink(
+            url=remote_url,
+            auth_token=os.environ.get("SENTINELCORE_CHECKPOINT_TOKEN"),
+        )
     env_cp = os.environ.get("SENTINELCORE_CHECKPOINT_PATH")
+    protected = (base_dir.resolve(),) + ((config_dir.resolve(),) if config_dir else ())
     if env_cp:
-        return Path(env_cp).expanduser().resolve()
+        return FileCheckpointSink(Path(env_cp).expanduser().resolve(), protected_dirs=protected)
     state_root = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local" / "state")))
     dir_digest = hashlib.sha256(str(base_dir.resolve()).encode("utf-8")).hexdigest()[:12]
-    return (state_root / "sentinelcore" / f"{dir_digest}.checkpoints.jsonl").resolve()
+    cp_path = (state_root / "sentinelcore-checkpoints" / f"{dir_digest}.checkpoints.jsonl").resolve()
+    return FileCheckpointSink(cp_path, protected_dirs=protected)
 
 
 class HalfLifeEngine:
@@ -54,6 +63,7 @@ class HalfLifeEngine:
         base_dir: str | Path,
         master_key: bytes | None = None,
         checkpoint_path: str | Path | None = None,
+        checkpoint_sink: CheckpointSink | None = None,
     ) -> None:
         self.base_dir = Path(base_dir)
         self.vault_dir = self.base_dir / "vault"
@@ -73,18 +83,23 @@ class HalfLifeEngine:
         )
         self._init_schema()
 
-        self.checkpoint_path = (
-            Path(checkpoint_path).expanduser().resolve()
-            if checkpoint_path is not None
-            else _default_checkpoint_path(self.base_dir)
-        )
-        self._checkpoints_co_located = (
-            self.checkpoint_path.parent == self.base_dir.resolve()
-        )
+        config_dir = Path(os.environ.get("SENTINELCORE_CONFIG_DIR", str(Path.home() / ".config" / "sentinelcore")))
+        if checkpoint_sink is not None:
+            self.checkpoint_sink: CheckpointSink = checkpoint_sink
+        elif checkpoint_path is not None:
+            self.checkpoint_sink = FileCheckpointSink(
+                Path(checkpoint_path).expanduser().resolve(),
+                protected_dirs=(self.base_dir.resolve(), config_dir.resolve()),
+            )
+        else:
+            self.checkpoint_sink = _default_checkpoint_sink(self.base_dir, config_dir=config_dir)
+
+        self.checkpoint_path = getattr(self.checkpoint_sink, "path", None)
+        self._checkpoints_co_located = not self.checkpoint_sink.is_independent
         self.audit = AuditLedger(
             self.conn,
             signing_key=self.key_provider.audit_signing_key,
-            checkpoint_path=self.checkpoint_path,
+            checkpoint_sink=self.checkpoint_sink,
             lock=self._lock,
         )
 
@@ -148,8 +163,10 @@ class HalfLifeEngine:
             "provider_type": self.key_provider.info.provider_type,
             "location": self.key_provider.info.location,
             "co_located_with_db": self.key_provider.info.co_located_with_db,
+            "checkpoint_sink_type": self.checkpoint_sink.sink_type,
+            "checkpoints_independent": self.checkpoint_sink.is_independent,
             "checkpoints_co_located_with_db": self._checkpoints_co_located,
-            "checkpoint_path": str(self.checkpoint_path),
+            "checkpoint_location": self.checkpoint_sink.location,
             "sqlite_secure_delete": self._secure_delete_enabled,
         }
 
@@ -547,7 +564,7 @@ class HalfLifeEngine:
         """Return a structured deletion & integrity audit report."""
         with self._lock:
             records = self.list_records(org_id=org_id)
-            chain_status = self.audit.verify_chain()
+            chain_status = self.audit.verify_chain(org_id=org_id)
             active = [r for r in records if r["status"] == "ACTIVE"]
             erased = [r for r in records if r["status"] == "ERASED"]
             held = [r for r in records if r["legal_hold"]]

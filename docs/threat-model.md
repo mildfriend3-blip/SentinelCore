@@ -1,4 +1,4 @@
-# SentinelCore v0.2 Threat Model & Honest Limitations
+# SentinelCore v0.4 Threat Model & Honest Limitations
 
 SentinelCore follows a strict evidence-first rule: **no security guarantee is claimed without empirical testing and explicit boundary documentation.**
 
@@ -19,7 +19,7 @@ SentinelCore follows a strict evidence-first rule: **no security guarantee is cl
 ### What it mitigates
 - **Naive AST / pattern-matching static signatures**: MBA identities (`add`, `sub`, `xor`) and algebraic opaque predicates expand IR/disassembly instructions and boolean-arithmetic complexity across `-O0`, `-O1`, `-O2`, and `-O3` while preserving exact outputs (tested on randomized programs and 5 benchmark workloads).
 
-### Known Limitations (v0.3 Prototype Scope)
+### Known Limitations (v0.4 Prototype Scope)
 1. **Not a cryptographic guarantee**: Code obfuscation raises reverse-engineering cost; it does **not** make embedded secrets mathematically unrecoverable against determined dynamic tracing, symbolic execution (e.g., angr/Triton), or human reverse engineering.
 2. **Literal constants remain visible**: Our `adversarial_eval.py` benchmark explicitly shows that magic constants in `.text`/`.rodata` remain recoverable (`constant_recovery_rate = 1.0`) because constant-blinding/string encryption is not yet implemented in v0.3.
 3. **Full decompiler / AI-agent evaluation**: Evaluating against external decompilers (Ghidra headless, IDA) and LLM decompilation agents remains the next research milestone.

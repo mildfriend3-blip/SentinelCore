@@ -200,6 +200,85 @@ class TestHalfLifeEngine(unittest.TestCase):
         self.assertTrue(chain["valid"])
         self.assertEqual(chain["checked_events"], 18 * 4)
 
+    def test_remote_append_checkpoint_sink_with_independent_auth(self) -> None:
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from audit.checkpoints import RemoteAppendCheckpointSink
+
+        stored_checkpoints: list[dict] = []
+        sink_secret = "remote-sink-only-secret"
+
+        class MockRemoteSinkHandler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):  # noqa: A002
+                pass
+
+            def _authed(self) -> bool:
+                return self.headers.get("Authorization") == f"Bearer {sink_secret}"
+
+            def do_GET(self):  # noqa: N802
+                if not self._authed():
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                body = json.dumps({"checkpoints": stored_checkpoints}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):  # noqa: N802
+                if not self._authed():
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                length = int(self.headers.get("Content-Length", "0"))
+                cp = json.loads(self.rfile.read(length).decode("utf-8"))
+                stored_checkpoints.append(cp)
+                self.send_response(201)
+                self.end_headers()
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), MockRemoteSinkHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            url = f"http://127.0.0.1:{srv.server_address[1]}/checkpoints"
+            bad_sink = RemoteAppendCheckpointSink(url=url, auth_token="wrong-token")
+            self.assertFalse(bad_sink.exists())
+
+            good_sink = RemoteAppendCheckpointSink(url=url, auth_token=sink_secret)
+            with tempfile.TemporaryDirectory() as r_tmp:
+                eng = HalfLifeEngine(r_tmp, checkpoint_sink=good_sink)
+                self.assertEqual(eng.key_management_status()["checkpoint_sink_type"], "remote-append-http")
+                self.assertTrue(eng.key_management_status()["checkpoints_independent"])
+
+                rec = eng.create_record("remote-cp-rec", b"remote-anchored-secret")
+                eng.destroy_record_key(rec["record_id"])
+                self.assertEqual(len(stored_checkpoints), 3)
+                self.assertTrue(eng.audit.verify_chain()["valid"])
+
+                # Simulate attacker rewriting DB without access to remote append-only store
+                eng.conn.execute("UPDATE audit_events SET actor = 'forged' WHERE seq = 1")
+                eng.conn.commit()
+                self.assertFalse(eng.audit.verify_chain()["valid"])
+                eng.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_interrupted_write_recovery_consistency(self) -> None:
+        good = self.engine.create_record("committed-before-crash", b"intact-data")
+        # Simulate crash mid-write: partial blob written, DB row never committed
+        partial_blob = Path(self.tmp.name) / "vault" / "rec_interrupted.bin"
+        partial_blob.write_bytes(b"partial-uncommitted-bytes")
+
+        recovery = self.engine.audit_crash_recovery()
+        self.assertFalse(recovery["healthy"])
+        self.assertIn("rec_interrupted.bin", recovery["orphaned_blobs"])
+        self.assertEqual(recovery["missing_active_blobs"], [])
+        # Previously committed records remain intact and decryptable
+        self.assertEqual(self.engine.read_record(good["record_id"]), b"intact-data")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1,5 +1,5 @@
 {
-  "generated_at_epoch": 1797421246.8274226,
+  "generated_at_epoch": 1797422192.741864,
   "halflife": {
     "engine": "HalfLifeFS",
     "audit_chain_valid": true,
@@ -9,27 +9,27 @@
         "plaintext_bytes": 256,
         "ciphertext_bytes": 272,
         "storage_overhead_bytes": 16,
-        "encrypt_ms": 9.908,
-        "decrypt_ms": 2.819,
-        "erase_and_verify_ms": 4.495,
+        "encrypt_ms": 4.46,
+        "decrypt_ms": 1.468,
+        "erase_and_verify_ms": 2.705,
         "deletion_verified": true
       },
       {
         "plaintext_bytes": 4096,
         "ciphertext_bytes": 4112,
         "storage_overhead_bytes": 16,
-        "encrypt_ms": 1.9,
-        "decrypt_ms": 1.117,
-        "erase_and_verify_ms": 2.384,
+        "encrypt_ms": 1.939,
+        "decrypt_ms": 1.208,
+        "erase_and_verify_ms": 2.529,
         "deletion_verified": true
       },
       {
         "plaintext_bytes": 65536,
         "ciphertext_bytes": 65552,
         "storage_overhead_bytes": 16,
-        "encrypt_ms": 2.421,
-        "decrypt_ms": 1.648,
-        "erase_and_verify_ms": 3.055,
+        "encrypt_ms": 2.633,
+        "decrypt_ms": 1.454,
+        "erase_and_verify_ms": 2.923,
         "deletion_verified": true
       }
     ]
@@ -49,9 +49,9 @@
         "baseline_size_bytes": 6136,
         "mirage_size_bytes": 6232,
         "binary_size_overhead_pct": 1.56,
-        "baseline_avg_ms": 20.901,
-        "mirage_avg_ms": 22.845,
-        "execution_time_overhead_pct": 9.3,
+        "baseline_avg_ms": 7.34,
+        "mirage_avg_ms": 7.324,
+        "execution_time_overhead_pct": -0.22,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1421,
@@ -98,9 +98,9 @@
         "baseline_size_bytes": 6296,
         "mirage_size_bytes": 6344,
         "binary_size_overhead_pct": 0.76,
-        "baseline_avg_ms": 16.415,
-        "mirage_avg_ms": 18.007,
-        "execution_time_overhead_pct": 9.7,
+        "baseline_avg_ms": 5.688,
+        "mirage_avg_ms": 7.476,
+        "execution_time_overhead_pct": 31.43,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1551,
@@ -147,9 +147,9 @@
         "baseline_size_bytes": 6528,
         "mirage_size_bytes": 6656,
         "binary_size_overhead_pct": 1.96,
-        "baseline_avg_ms": 18.717,
-        "mirage_avg_ms": 18.119,
-        "execution_time_overhead_pct": -3.19,
+        "baseline_avg_ms": 6.582,
+        "mirage_avg_ms": 8.642,
+        "execution_time_overhead_pct": 31.3,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1768,
@@ -196,9 +196,9 @@
         "baseline_size_bytes": 6272,
         "mirage_size_bytes": 6368,
         "binary_size_overhead_pct": 1.53,
-        "baseline_avg_ms": 17.778,
-        "mirage_avg_ms": 17.197,
-        "execution_time_overhead_pct": -3.27,
+        "baseline_avg_ms": 6.323,
+        "mirage_avg_ms": 6.815,
+        "execution_time_overhead_pct": 7.78,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1517,
@@ -245,9 +245,9 @@
         "baseline_size_bytes": 6480,
         "mirage_size_bytes": 6608,
         "binary_size_overhead_pct": 1.98,
-        "baseline_avg_ms": 9.168,
-        "mirage_avg_ms": 27.761,
-        "execution_time_overhead_pct": 202.8,
+        "baseline_avg_ms": 11.798,
+        "mirage_avg_ms": 30.51,
+        "execution_time_overhead_pct": 158.6,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1672,
@@ -296,9 +296,9 @@
         "baseline_size_bytes": 6344,
         "mirage_size_bytes": 6536,
         "binary_size_overhead_pct": 3.03,
-        "baseline_avg_ms": 24.443,
-        "mirage_avg_ms": 26.569,
-        "execution_time_overhead_pct": 8.7,
+        "baseline_avg_ms": 19.587,
+        "mirage_avg_ms": 29.146,
+        "execution_time_overhead_pct": 48.8,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1601,
@@ -345,9 +345,9 @@
         "baseline_size_bytes": 6416,
         "mirage_size_bytes": 6592,
         "binary_size_overhead_pct": 2.74,
-        "baseline_avg_ms": 18.231,
-        "mirage_avg_ms": 19.598,
-        "execution_time_overhead_pct": 7.5,
+        "baseline_avg_ms": 7.666,
+        "mirage_avg_ms": 7.032,
+        "execution_time_overhead_pct": -8.27,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1655,
@@ -394,9 +394,9 @@
         "baseline_size_bytes": 6928,
         "mirage_size_bytes": 7168,
         "binary_size_overhead_pct": 3.46,
-        "baseline_avg_ms": 17.295,
-        "mirage_avg_ms": 6.042,
-        "execution_time_overhead_pct": -65.07,
+        "baseline_avg_ms": 6.71,
+        "mirage_avg_ms": 9.116,
+        "execution_time_overhead_pct": 35.86,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 2148,
@@ -443,9 +443,9 @@
         "baseline_size_bytes": 6528,
         "mirage_size_bytes": 6672,
         "binary_size_overhead_pct": 2.21,
-        "baseline_avg_ms": 17.652,
-        "mirage_avg_ms": 17.912,
-        "execution_time_overhead_pct": 1.47,
+        "baseline_avg_ms": 6.45,
+        "mirage_avg_ms": 6.115,
+        "execution_time_overhead_pct": -5.19,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1714,
@@ -492,9 +492,9 @@
         "baseline_size_bytes": 6592,
         "mirage_size_bytes": 6784,
         "binary_size_overhead_pct": 2.91,
-        "baseline_avg_ms": 46.466,
-        "mirage_avg_ms": 69.772,
-        "execution_time_overhead_pct": 50.16,
+        "baseline_avg_ms": 47.517,
+        "mirage_avg_ms": 68.611,
+        "execution_time_overhead_pct": 44.39,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1784,
@@ -541,9 +541,9 @@
         "baseline_size_bytes": 6136,
         "mirage_size_bytes": 6232,
         "binary_size_overhead_pct": 1.56,
-        "baseline_avg_ms": 8.028,
-        "mirage_avg_ms": 8.344,
-        "execution_time_overhead_pct": 3.94,
+        "baseline_avg_ms": 8.103,
+        "mirage_avg_ms": 9.258,
+        "execution_time_overhead_pct": 14.25,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1421,
@@ -590,9 +590,9 @@
         "baseline_size_bytes": 6296,
         "mirage_size_bytes": 6344,
         "binary_size_overhead_pct": 0.76,
-        "baseline_avg_ms": 17.674,
-        "mirage_avg_ms": 18.275,
-        "execution_time_overhead_pct": 3.4,
+        "baseline_avg_ms": 8.4,
+        "mirage_avg_ms": 7.468,
+        "execution_time_overhead_pct": -11.1,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1551,
@@ -639,9 +639,9 @@
         "baseline_size_bytes": 6528,
         "mirage_size_bytes": 6656,
         "binary_size_overhead_pct": 1.96,
-        "baseline_avg_ms": 18.611,
-        "mirage_avg_ms": 18.613,
-        "execution_time_overhead_pct": 0.01,
+        "baseline_avg_ms": 22.237,
+        "mirage_avg_ms": 11.173,
+        "execution_time_overhead_pct": -49.75,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1768,
@@ -688,9 +688,9 @@
         "baseline_size_bytes": 6272,
         "mirage_size_bytes": 6368,
         "binary_size_overhead_pct": 1.53,
-        "baseline_avg_ms": 7.02,
-        "mirage_avg_ms": 6.95,
-        "execution_time_overhead_pct": -1.0,
+        "baseline_avg_ms": 5.108,
+        "mirage_avg_ms": 5.109,
+        "execution_time_overhead_pct": 0.02,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1517,
@@ -737,9 +737,9 @@
         "baseline_size_bytes": 6480,
         "mirage_size_bytes": 6608,
         "binary_size_overhead_pct": 1.98,
-        "baseline_avg_ms": 16.546,
-        "mirage_avg_ms": 26.326,
-        "execution_time_overhead_pct": 59.11,
+        "baseline_avg_ms": 9.162,
+        "mirage_avg_ms": 24.141,
+        "execution_time_overhead_pct": 163.49,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1672,
@@ -786,9 +786,9 @@
         "baseline_size_bytes": 6136,
         "mirage_size_bytes": 6232,
         "binary_size_overhead_pct": 1.56,
-        "baseline_avg_ms": 20.388,
-        "mirage_avg_ms": 9.047,
-        "execution_time_overhead_pct": -55.63,
+        "baseline_avg_ms": 6.457,
+        "mirage_avg_ms": 6.166,
+        "execution_time_overhead_pct": -4.51,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1421,
@@ -835,9 +835,9 @@
         "baseline_size_bytes": 6296,
         "mirage_size_bytes": 6344,
         "binary_size_overhead_pct": 0.76,
-        "baseline_avg_ms": 17.645,
-        "mirage_avg_ms": 19.209,
-        "execution_time_overhead_pct": 8.86,
+        "baseline_avg_ms": 5.079,
+        "mirage_avg_ms": 6.671,
+        "execution_time_overhead_pct": 31.34,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1551,
@@ -884,9 +884,9 @@
         "baseline_size_bytes": 6528,
         "mirage_size_bytes": 6656,
         "binary_size_overhead_pct": 1.96,
-        "baseline_avg_ms": 16.819,
-        "mirage_avg_ms": 19.042,
-        "execution_time_overhead_pct": 13.22,
+        "baseline_avg_ms": 5.899,
+        "mirage_avg_ms": 5.511,
+        "execution_time_overhead_pct": -6.58,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1768,
@@ -933,9 +933,9 @@
         "baseline_size_bytes": 6272,
         "mirage_size_bytes": 6368,
         "binary_size_overhead_pct": 1.53,
-        "baseline_avg_ms": 16.626,
-        "mirage_avg_ms": 18.218,
-        "execution_time_overhead_pct": 9.58,
+        "baseline_avg_ms": 6.602,
+        "mirage_avg_ms": 7.627,
+        "execution_time_overhead_pct": 15.53,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1517,
@@ -982,9 +982,9 @@
         "baseline_size_bytes": 6480,
         "mirage_size_bytes": 6608,
         "binary_size_overhead_pct": 1.98,
-        "baseline_avg_ms": 9.154,
-        "mirage_avg_ms": 24.021,
-        "execution_time_overhead_pct": 162.41,
+        "baseline_avg_ms": 9.128,
+        "mirage_avg_ms": 24.054,
+        "execution_time_overhead_pct": 163.52,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1672,
@@ -1032,7 +1032,7 @@
         "sample": "crc_checksum.c",
         "behaviour_preserved": true,
         "binary_size_overhead_pct": 1.56,
-        "execution_time_overhead_pct": -6.39,
+        "execution_time_overhead_pct": 35.42,
         "baseline_analysis": {
           "mnemonic_entropy": 4.384,
           "total_instructions": 115,
@@ -1056,7 +1056,7 @@
         "sample": "license_verify.c",
         "behaviour_preserved": true,
         "binary_size_overhead_pct": 0.76,
-        "execution_time_overhead_pct": -59.9,
+        "execution_time_overhead_pct": 11.73,
         "baseline_analysis": {
           "mnemonic_entropy": 4.549,
           "total_instructions": 144,
@@ -1080,7 +1080,7 @@
         "sample": "quicksort_bench.c",
         "behaviour_preserved": true,
         "binary_size_overhead_pct": 1.96,
-        "execution_time_overhead_pct": 108.98,
+        "execution_time_overhead_pct": 5.25,
         "baseline_analysis": {
           "mnemonic_entropy": 4.527,
           "total_instructions": 183,
@@ -1104,7 +1104,7 @@
         "sample": "sub_overflow_edge.c",
         "behaviour_preserved": true,
         "binary_size_overhead_pct": 1.53,
-        "execution_time_overhead_pct": -38.65,
+        "execution_time_overhead_pct": -6.05,
         "baseline_analysis": {
           "mnemonic_entropy": 4.33,
           "total_instructions": 131,
@@ -1128,7 +1128,7 @@
         "sample": "xorshift_cipher.c",
         "behaviour_preserved": true,
         "binary_size_overhead_pct": 1.98,
-        "execution_time_overhead_pct": 45.21,
+        "execution_time_overhead_pct": 163.71,
         "baseline_analysis": {
           "mnemonic_entropy": 4.48,
           "total_instructions": 150,
@@ -1147,6 +1147,691 @@
         },
         "boolean_to_add_ratio_delta": 0.71,
         "instruction_expansion_pct": 20.67
+      }
+    ]
+  },
+  "deobfuscation_baseline": {
+    "evaluation": "MirageCC v0.4 De-obfuscation & Code-Understanding Baseline",
+    "corpus_size": 12,
+    "all_behaviours_preserved": true,
+    "baseline_classifier_accuracy": 0.667,
+    "post_mirage_classifier_accuracy": 0.417,
+    "post_opt_o3_classifier_accuracy": 0.333,
+    "classifier_accuracy_drop": 0.25,
+    "avg_post_o3_ir_survival_ratio": 0.529,
+    "methodology_note": "Evaluates 12 labeled C kernels across 4 categories (algo, auth, cipher, hash): (1) functional equivalence after MirageCC, (2) IR expansion survival after LLVM opt -O3 re-optimization, and (3) leave-one-out structural nearest-centroid classifier accuracy on @kernel IR features before MirageCC, after MirageCC, and after opt -O3 recovery.",
+    "kernels": [
+      {
+        "kernel": "algo_binary_search.c",
+        "category": "algo",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 6696,
+        "mirage_size_bytes": 6792,
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 20,
+            "ir_basic_blocks": 3,
+            "add_sub_mul": 4,
+            "bitwise": 1,
+            "branches": 3,
+            "cmps": 3,
+            "mem_ops": 2
+          },
+          "mirage_kernel": {
+            "ir_instructions": 42,
+            "ir_basic_blocks": 5,
+            "add_sub_mul": 6,
+            "bitwise": 15,
+            "branches": 5,
+            "cmps": 4,
+            "mem_ops": 4
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 35,
+            "ir_basic_blocks": 4,
+            "add_sub_mul": 4,
+            "bitwise": 13,
+            "branches": 3,
+            "cmps": 3,
+            "mem_ops": 4
+          },
+          "ir_expansion_survival_ratio": 0.682
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1922,
+            "disasm_instructions": 168,
+            "disasm_branches": 17,
+            "boolean_arith_instructions": 19,
+            "unique_mnemonics": 33
+          },
+          "mirage": {
+            "text_section_bytes": 2010,
+            "disasm_instructions": 190,
+            "disasm_branches": 17,
+            "boolean_arith_instructions": 32,
+            "unique_mnemonics": 37
+          }
+        },
+        "baseline_classifier_pred": "algo",
+        "mirage_classifier_pred": "algo",
+        "post_o3_classifier_pred": "algo"
+      },
+      {
+        "kernel": "algo_gcd_lcm.c",
+        "category": "algo",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 6216,
+        "mirage_size_bytes": 6280,
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 7,
+            "ir_basic_blocks": 2,
+            "add_sub_mul": 0,
+            "bitwise": 0,
+            "branches": 2,
+            "cmps": 1,
+            "mem_ops": 0
+          },
+          "mirage_kernel": {
+            "ir_instructions": 16,
+            "ir_basic_blocks": 4,
+            "add_sub_mul": 2,
+            "bitwise": 1,
+            "branches": 4,
+            "cmps": 2,
+            "mem_ops": 2
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 10,
+            "ir_basic_blocks": 3,
+            "add_sub_mul": 0,
+            "bitwise": 0,
+            "branches": 2,
+            "cmps": 1,
+            "mem_ops": 2
+          },
+          "ir_expansion_survival_ratio": 0.333
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1462,
+            "disasm_instructions": 119,
+            "disasm_branches": 16,
+            "boolean_arith_instructions": 14,
+            "unique_mnemonics": 32
+          },
+          "mirage": {
+            "text_section_bytes": 1530,
+            "disasm_instructions": 136,
+            "disasm_branches": 16,
+            "boolean_arith_instructions": 31,
+            "unique_mnemonics": 36
+          }
+        },
+        "baseline_classifier_pred": "algo",
+        "mirage_classifier_pred": "algo",
+        "post_o3_classifier_pred": "algo"
+      },
+      {
+        "kernel": "algo_insertion_sort.c",
+        "category": "algo",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 6472,
+        "mirage_size_bytes": 6504,
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 24,
+            "ir_basic_blocks": 5,
+            "add_sub_mul": 2,
+            "bitwise": 2,
+            "branches": 5,
+            "cmps": 3,
+            "mem_ops": 8
+          },
+          "mirage_kernel": {
+            "ir_instructions": 39,
+            "ir_basic_blocks": 7,
+            "add_sub_mul": 4,
+            "bitwise": 9,
+            "branches": 7,
+            "cmps": 4,
+            "mem_ops": 10
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 32,
+            "ir_basic_blocks": 6,
+            "add_sub_mul": 2,
+            "bitwise": 7,
+            "branches": 5,
+            "cmps": 3,
+            "mem_ops": 10
+          },
+          "ir_expansion_survival_ratio": 0.533
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1693,
+            "disasm_instructions": 146,
+            "disasm_branches": 17,
+            "boolean_arith_instructions": 19,
+            "unique_mnemonics": 34
+          },
+          "mirage": {
+            "text_section_bytes": 1729,
+            "disasm_instructions": 153,
+            "disasm_branches": 17,
+            "boolean_arith_instructions": 22,
+            "unique_mnemonics": 36
+          }
+        },
+        "baseline_classifier_pred": "algo",
+        "mirage_classifier_pred": "algo",
+        "post_o3_classifier_pred": "algo"
+      },
+      {
+        "kernel": "auth_crc_license.c",
+        "category": "auth",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 6232,
+        "mirage_size_bytes": 6344,
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 10,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 2,
+            "bitwise": 3,
+            "branches": 0,
+            "cmps": 2,
+            "mem_ops": 0
+          },
+          "mirage_kernel": {
+            "ir_instructions": 27,
+            "ir_basic_blocks": 2,
+            "add_sub_mul": 5,
+            "bitwise": 11,
+            "branches": 2,
+            "cmps": 3,
+            "mem_ops": 2
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 19,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 2,
+            "bitwise": 9,
+            "branches": 0,
+            "cmps": 2,
+            "mem_ops": 2
+          },
+          "ir_expansion_survival_ratio": 0.529
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1482,
+            "disasm_instructions": 122,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 20,
+            "unique_mnemonics": 34
+          },
+          "mirage": {
+            "text_section_bytes": 1594,
+            "disasm_instructions": 150,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 40,
+            "unique_mnemonics": 38
+          }
+        },
+        "baseline_classifier_pred": "auth",
+        "mirage_classifier_pred": "auth",
+        "post_o3_classifier_pred": "auth"
+      },
+      {
+        "kernel": "auth_pin_hash.c",
+        "category": "auth",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 6200,
+        "mirage_size_bytes": 6280,
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 7,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 1,
+            "bitwise": 3,
+            "branches": 0,
+            "cmps": 1,
+            "mem_ops": 0
+          },
+          "mirage_kernel": {
+            "ir_instructions": 21,
+            "ir_basic_blocks": 2,
+            "add_sub_mul": 4,
+            "bitwise": 8,
+            "branches": 2,
+            "cmps": 2,
+            "mem_ops": 2
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 13,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 1,
+            "bitwise": 6,
+            "branches": 0,
+            "cmps": 1,
+            "mem_ops": 2
+          },
+          "ir_expansion_survival_ratio": 0.429
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1454,
+            "disasm_instructions": 117,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 16,
+            "unique_mnemonics": 33
+          },
+          "mirage": {
+            "text_section_bytes": 1530,
+            "disasm_instructions": 134,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 27,
+            "unique_mnemonics": 35
+          }
+        },
+        "baseline_classifier_pred": "auth",
+        "mirage_classifier_pred": "auth",
+        "post_o3_classifier_pred": "cipher"
+      },
+      {
+        "kernel": "auth_token_check.c",
+        "category": "auth",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 6264,
+        "mirage_size_bytes": 6392,
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 7,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 2,
+            "bitwise": 2,
+            "branches": 0,
+            "cmps": 1,
+            "mem_ops": 0
+          },
+          "mirage_kernel": {
+            "ir_instructions": 25,
+            "ir_basic_blocks": 2,
+            "add_sub_mul": 5,
+            "bitwise": 11,
+            "branches": 2,
+            "cmps": 2,
+            "mem_ops": 2
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 19,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 3,
+            "bitwise": 10,
+            "branches": 0,
+            "cmps": 1,
+            "mem_ops": 2
+          },
+          "ir_expansion_survival_ratio": 0.667
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1518,
+            "disasm_instructions": 131,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 21,
+            "unique_mnemonics": 34
+          },
+          "mirage": {
+            "text_section_bytes": 1642,
+            "disasm_instructions": 160,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 41,
+            "unique_mnemonics": 37
+          }
+        },
+        "baseline_classifier_pred": "auth",
+        "mirage_classifier_pred": "cipher",
+        "post_o3_classifier_pred": "cipher"
+      },
+      {
+        "kernel": "cipher_rc4_step.c",
+        "category": "cipher",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 6312,
+        "mirage_size_bytes": 6552,
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 37,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 18,
+            "bitwise": 18,
+            "branches": 0,
+            "cmps": 0,
+            "mem_ops": 0
+          },
+          "mirage_kernel": {
+            "ir_instructions": 104,
+            "ir_basic_blocks": 2,
+            "add_sub_mul": 30,
+            "bitwise": 67,
+            "branches": 2,
+            "cmps": 1,
+            "mem_ops": 2
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 80,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 19,
+            "bitwise": 57,
+            "branches": 0,
+            "cmps": 0,
+            "mem_ops": 2
+          },
+          "ir_expansion_survival_ratio": 0.642
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1564,
+            "disasm_instructions": 144,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 41,
+            "unique_mnemonics": 32
+          },
+          "mirage": {
+            "text_section_bytes": 1812,
+            "disasm_instructions": 204,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 71,
+            "unique_mnemonics": 36
+          }
+        },
+        "baseline_classifier_pred": "hash",
+        "mirage_classifier_pred": "hash",
+        "post_o3_classifier_pred": "hash"
+      },
+      {
+        "kernel": "cipher_tea_round.c",
+        "category": "cipher",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 6248,
+        "mirage_size_bytes": 6408,
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 18,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 8,
+            "bitwise": 9,
+            "branches": 0,
+            "cmps": 0,
+            "mem_ops": 0
+          },
+          "mirage_kernel": {
+            "ir_instructions": 61,
+            "ir_basic_blocks": 2,
+            "add_sub_mul": 15,
+            "bitwise": 39,
+            "branches": 2,
+            "cmps": 1,
+            "mem_ops": 2
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 45,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 8,
+            "bitwise": 33,
+            "branches": 0,
+            "cmps": 0,
+            "mem_ops": 2
+          },
+          "ir_expansion_survival_ratio": 0.628
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1500,
+            "disasm_instructions": 128,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 25,
+            "unique_mnemonics": 32
+          },
+          "mirage": {
+            "text_section_bytes": 1664,
+            "disasm_instructions": 169,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 58,
+            "unique_mnemonics": 35
+          }
+        },
+        "baseline_classifier_pred": "hash",
+        "mirage_classifier_pred": "hash",
+        "post_o3_classifier_pred": "hash"
+      },
+      {
+        "kernel": "cipher_xtea.c",
+        "category": "cipher",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 6352,
+        "mirage_size_bytes": 6512,
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 37,
+            "ir_basic_blocks": 2,
+            "add_sub_mul": 8,
+            "bitwise": 11,
+            "branches": 2,
+            "cmps": 1,
+            "mem_ops": 9
+          },
+          "mirage_kernel": {
+            "ir_instructions": 78,
+            "ir_basic_blocks": 4,
+            "add_sub_mul": 14,
+            "bitwise": 40,
+            "branches": 4,
+            "cmps": 2,
+            "mem_ops": 11
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 64,
+            "ir_basic_blocks": 3,
+            "add_sub_mul": 8,
+            "bitwise": 35,
+            "branches": 2,
+            "cmps": 1,
+            "mem_ops": 11
+          },
+          "ir_expansion_survival_ratio": 0.659
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1574,
+            "disasm_instructions": 141,
+            "disasm_branches": 16,
+            "boolean_arith_instructions": 29,
+            "unique_mnemonics": 35
+          },
+          "mirage": {
+            "text_section_bytes": 1738,
+            "disasm_instructions": 182,
+            "disasm_branches": 16,
+            "boolean_arith_instructions": 60,
+            "unique_mnemonics": 38
+          }
+        },
+        "baseline_classifier_pred": "algo",
+        "mirage_classifier_pred": "hash",
+        "post_o3_classifier_pred": "hash"
+      },
+      {
+        "kernel": "hash_djb2.c",
+        "category": "hash",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 6216,
+        "mirage_size_bytes": 6312,
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 11,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 6,
+            "bitwise": 4,
+            "branches": 0,
+            "cmps": 0,
+            "mem_ops": 0
+          },
+          "mirage_kernel": {
+            "ir_instructions": 29,
+            "ir_basic_blocks": 2,
+            "add_sub_mul": 8,
+            "bitwise": 14,
+            "branches": 2,
+            "cmps": 1,
+            "mem_ops": 2
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 23,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 7,
+            "bitwise": 12,
+            "branches": 0,
+            "cmps": 0,
+            "mem_ops": 2
+          },
+          "ir_expansion_survival_ratio": 0.667
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1476,
+            "disasm_instructions": 122,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 20,
+            "unique_mnemonics": 33
+          },
+          "mirage": {
+            "text_section_bytes": 1568,
+            "disasm_instructions": 143,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 35,
+            "unique_mnemonics": 37
+          }
+        },
+        "baseline_classifier_pred": "cipher",
+        "mirage_classifier_pred": "cipher",
+        "post_o3_classifier_pred": "cipher"
+      },
+      {
+        "kernel": "hash_fnv1a.c",
+        "category": "hash",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 6216,
+        "mirage_size_bytes": 6312,
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 7,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 2,
+            "bitwise": 4,
+            "branches": 0,
+            "cmps": 0,
+            "mem_ops": 0
+          },
+          "mirage_kernel": {
+            "ir_instructions": 20,
+            "ir_basic_blocks": 2,
+            "add_sub_mul": 6,
+            "bitwise": 7,
+            "branches": 2,
+            "cmps": 1,
+            "mem_ops": 2
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 12,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 3,
+            "bitwise": 5,
+            "branches": 0,
+            "cmps": 0,
+            "mem_ops": 2
+          },
+          "ir_expansion_survival_ratio": 0.385
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1476,
+            "disasm_instructions": 122,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 17,
+            "unique_mnemonics": 34
+          },
+          "mirage": {
+            "text_section_bytes": 1572,
+            "disasm_instructions": 144,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 32,
+            "unique_mnemonics": 37
+          }
+        },
+        "baseline_classifier_pred": "hash",
+        "mirage_classifier_pred": "cipher",
+        "post_o3_classifier_pred": "cipher"
+      },
+      {
+        "kernel": "hash_murmur_step.c",
+        "category": "hash",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 6216,
+        "mirage_size_bytes": 6312,
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 9,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 2,
+            "bitwise": 6,
+            "branches": 0,
+            "cmps": 0,
+            "mem_ops": 0
+          },
+          "mirage_kernel": {
+            "ir_instructions": 24,
+            "ir_basic_blocks": 2,
+            "add_sub_mul": 7,
+            "bitwise": 10,
+            "branches": 2,
+            "cmps": 1,
+            "mem_ops": 2
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 12,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 2,
+            "bitwise": 6,
+            "branches": 0,
+            "cmps": 0,
+            "mem_ops": 2
+          },
+          "ir_expansion_survival_ratio": 0.2
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1468,
+            "disasm_instructions": 120,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 17,
+            "unique_mnemonics": 33
+          },
+          "mirage": {
+            "text_section_bytes": 1568,
+            "disasm_instructions": 143,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 31,
+            "unique_mnemonics": 36
+          }
+        },
+        "baseline_classifier_pred": "hash",
+        "mirage_classifier_pred": "cipher",
+        "post_o3_classifier_pred": "cipher"
       }
     ]
   }

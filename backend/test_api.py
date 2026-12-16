@@ -181,11 +181,31 @@ class TestControlCenterAPI(unittest.TestCase):
         self.assertEqual(code, 201)
         acme_due_id = acme_exp["record"]["record_id"]
 
-        # globex auditor calling /api/audit must NOT see acme events
+        # globex auditor calling /api/audit must NOT see acme events or global chain totals
         code, g_audit, _ = self._req("/api/audit", token=globex_aud_tok)
         self.assertEqual(code, 200)
         self.assertEqual(g_audit["org_id"], "globex")
         self.assertFalse(any(e["org_id"] == "acme" for e in g_audit["events"]))
+        self.assertEqual(g_audit["chain"]["scope"], "globex")
+        self.assertNotIn("checked_events", g_audit["chain"])
+        self.assertNotIn("head_hash", g_audit["chain"])
+        self.assertNotIn("external_checkpoint_count", g_audit["chain"])
+
+        # globex auditor calling /api/report in json/csv/md must NOT contain acme data
+        for fmt in ("json", "csv", "markdown"):
+            code, rep_body, _ = self._req(f"/api/report?format={fmt}", token=globex_aud_tok, parse_json=False)
+            self.assertEqual(code, 200)
+            self.assertNotIn(rid, rep_body)
+            self.assertNotIn(acme_due_id, rep_body)
+
+        # globex operator/auditor cannot hold, verify, or list acme records
+        code, _, _ = self._req(f"/api/records/{acme_due_id}/hold", method="POST", token=globex_op_tok, body={"hold": True})
+        self.assertEqual(code, 403)
+        code, _, _ = self._req(f"/api/records/{acme_due_id}/verify", method="POST", token=globex_aud_tok, body={})
+        self.assertEqual(code, 403)
+        code, g_list, _ = self._req("/api/records", token=globex_op_tok)
+        self.assertEqual(code, 200)
+        self.assertFalse(any(r["record_id"] == acme_due_id for r in g_list["records"]))
 
         # globex operator calling /api/expire must NOT expire acme's due record
         code, g_expire, _ = self._req("/api/expire", method="POST", token=globex_op_tok, body={})
@@ -204,6 +224,35 @@ class TestControlCenterAPI(unittest.TestCase):
         )
         self.assertEqual(code, 413)
         self.assertEqual(large_err["code"], "PAYLOAD_TOO_LARGE")
+
+    def test_concurrent_http_api_requests(self) -> None:
+        import concurrent.futures
+
+        admin_tok = "test-admin-token-v02"
+        errors: list[str] = []
+
+        def api_worker(idx: int) -> None:
+            code, res, _ = self._req(
+                "/api/records",
+                method="POST",
+                token=admin_tok,
+                body={"label": f"http-conc-{idx}", "content": f"data-{idx}", "policy_id": "ephemeral-10s"},
+            )
+            if code != 201:
+                errors.append(f"create failed: {code} {res}")
+                return
+            rid = res["record"]["record_id"]
+            c2, r2, _ = self._req(f"/api/records/{rid}/read", method="POST", token=admin_tok, body={})
+            if c2 != 200 or r2.get("content") != f"data-{idx}":
+                errors.append(f"read mismatch: {c2} {r2}")
+            c3, _, _ = self._req("/api/audit", token=admin_tok)
+            if c3 != 200:
+                errors.append(f"audit failed: {c3}")
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(api_worker, range(12)))
+
+        self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":

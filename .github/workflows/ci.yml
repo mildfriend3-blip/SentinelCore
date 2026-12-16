@@ -40,11 +40,12 @@ jobs:
           cd mirage-engine
           make
 
-      - name: Run MirageCC fuzz, adversarial & benchmark tests
+      - name: Run MirageCC fuzz, adversarial & baseline tests
         run: |
           python3 mirage-engine/tests/fuzz_equivalence.py
           python3 mirage-engine/tests/test_mirage.py
           python3 mirage-engine/analysis/adversarial_eval.py
+          python3 mirage-engine/analysis/deobfuscation_eval.py
           python3 benchmarks/run_suite.py
           python3 scripts/demo_v02.py
 

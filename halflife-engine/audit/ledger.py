@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from audit.checkpoints import CheckpointSink, FileCheckpointSink
+
 GENESIS_HASH = "0" * 64
 
 
@@ -26,14 +28,19 @@ class AuditLedger:
         conn: sqlite3.Connection,
         signing_key: bytes | None = None,
         checkpoint_path: Path | None = None,
+        checkpoint_sink: CheckpointSink | None = None,
         lock: threading.RLock | None = None,
     ) -> None:
         self.conn = conn
         self._signing_key = signing_key
-        self._checkpoint_path = checkpoint_path
+        if checkpoint_sink is not None:
+            self.checkpoint_sink: CheckpointSink | None = checkpoint_sink
+        elif checkpoint_path is not None:
+            self.checkpoint_sink = FileCheckpointSink(checkpoint_path)
+        else:
+            self.checkpoint_sink = None
         self._lock = lock or threading.RLock()
-        if self._checkpoint_path:
-            self._checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+
         with self._lock:
             self.conn.execute(
                 """
@@ -108,8 +115,10 @@ class AuditLedger:
             self.conn.commit()
             seq = cur.lastrowid
 
-            if self._checkpoint_path and self._signing_key:
-                self._write_checkpoint(seq=seq, entry_hash=entry_hash, hmac_tag=hmac_tag, timestamp=ts)
+            if self.checkpoint_sink and self._signing_key:
+                self.checkpoint_sink.append(
+                    {"seq": seq, "entry_hash": entry_hash, "hmac_tag": hmac_tag, "timestamp": ts}
+                )
 
             return {
                 "seq": seq,
@@ -123,13 +132,6 @@ class AuditLedger:
                 "entry_hash": entry_hash,
                 "hmac_tag": hmac_tag,
             }
-
-    def _write_checkpoint(self, seq: int, entry_hash: str, hmac_tag: str, timestamp: str) -> None:
-        assert self._checkpoint_path is not None
-        cp = {"seq": seq, "entry_hash": entry_hash, "hmac_tag": hmac_tag, "timestamp": timestamp}
-        with self._checkpoint_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(cp) + "\n")
-            fh.flush()
 
     def list_events(self, limit: int = 100, org_id: str | None = None) -> list[dict[str, Any]]:
         with self._lock:
@@ -170,8 +172,8 @@ class AuditLedger:
             for r in rows
         ]
 
-    def verify_chain(self, require_checkpoints: bool = True) -> dict[str, Any]:
-        """Verify SHA-256 chain, HMAC tags, and complete checkpoint coverage through latest seq."""
+    def verify_chain(self, require_checkpoints: bool = True, org_id: str | None = None) -> dict[str, Any]:
+        """Verify SHA-256 chain, HMAC tags, and complete checkpoints; scope stats when org_id is set."""
         with self._lock:
             rows = self.conn.execute(
                 """
@@ -183,19 +185,22 @@ class AuditLedger:
 
             expected_prev = GENESIS_HASH
             db_hashes: dict[int, str] = {}
+            org_count = 0
+            org_last_hash = GENESIS_HASH
+
             for row in rows:
-                seq, ts, ev_type, org_id, rec_id, actor, details_json, prev_hash, entry_hash, hmac_tag = row
+                seq, ts, ev_type, row_org, rec_id, actor, details_json, prev_hash, entry_hash, hmac_tag = row
+                if org_id is not None and row_org == org_id:
+                    org_count += 1
+                    org_last_hash = entry_hash
+
                 if prev_hash != expected_prev:
-                    return {
-                        "valid": False,
-                        "checked_events": seq,
-                        "broken_at_seq": seq,
-                        "reason": "prev_hash mismatch",
-                    }
+                    return self._scoped_failure(org_id, seq, "prev_hash mismatch")
+
                 body = {
                     "timestamp": ts,
                     "event_type": ev_type,
-                    "org_id": org_id,
+                    "org_id": row_org,
                     "record_id": rec_id,
                     "actor": actor,
                     "details": json.loads(details_json),
@@ -203,70 +208,62 @@ class AuditLedger:
                 }
                 computed = hashlib.sha256(_canonical_json(body).encode("utf-8")).hexdigest()
                 if computed != entry_hash:
-                    return {
-                        "valid": False,
-                        "checked_events": seq,
-                        "broken_at_seq": seq,
-                        "reason": "entry_hash mismatch (record tampered)",
-                    }
+                    return self._scoped_failure(org_id, seq, "entry_hash mismatch (record tampered)")
+
                 if self._signing_key:
                     expected_hmac = self._compute_hmac(entry_hash)
                     if not hmac.compare_digest(hmac_tag, expected_hmac):
-                        return {
-                            "valid": False,
-                            "checked_events": seq,
-                            "broken_at_seq": seq,
-                            "reason": "hmac_tag mismatch (forged without audit key)",
-                        }
+                        return self._scoped_failure(org_id, seq, "hmac_tag mismatch (forged without audit key)")
+
                 db_hashes[seq] = entry_hash
                 expected_prev = entry_hash
 
             checkpoint_seqs: set[int] = set()
-            if self._checkpoint_path and self._signing_key and len(rows) > 0:
-                if not self._checkpoint_path.exists():
+            if self.checkpoint_sink and self._signing_key and len(rows) > 0:
+                if not self.checkpoint_sink.exists():
                     if require_checkpoints:
-                        return {
-                            "valid": False,
-                            "checked_events": len(rows),
-                            "broken_at_seq": 1,
-                            "reason": "external checkpoint file missing",
-                        }
+                        return self._scoped_failure(org_id, 1, "external checkpoint store missing or unreachable")
                 else:
-                    for line in self._checkpoint_path.read_text(encoding="utf-8").splitlines():
-                        if not line.strip():
-                            continue
-                        cp = json.loads(line)
+                    for cp in self.checkpoint_sink.fetch_all():
                         seq = int(cp["seq"])
                         if db_hashes.get(seq) != cp["entry_hash"]:
-                            return {
-                                "valid": False,
-                                "checked_events": len(rows),
-                                "broken_at_seq": seq,
-                                "reason": "external checkpoint mismatch (database history rewritten)",
-                            }
+                            return self._scoped_failure(
+                                org_id, seq, "external checkpoint mismatch (database history rewritten)"
+                            )
                         if not hmac.compare_digest(cp["hmac_tag"], self._compute_hmac(cp["entry_hash"])):
-                            return {
-                                "valid": False,
-                                "checked_events": len(rows),
-                                "broken_at_seq": seq,
-                                "reason": "external checkpoint HMAC invalid",
-                            }
+                            return self._scoped_failure(org_id, seq, "external checkpoint HMAC invalid")
                         checkpoint_seqs.add(seq)
 
                     missing_seqs = sorted(set(db_hashes.keys()) - checkpoint_seqs)
                     if require_checkpoints and missing_seqs:
-                        return {
-                            "valid": False,
-                            "checked_events": len(rows),
-                            "broken_at_seq": missing_seqs[0],
-                            "reason": f"incomplete checkpoint coverage (missing {len(missing_seqs)} seqs)",
-                        }
+                        return self._scoped_failure(
+                            org_id,
+                            missing_seqs[0],
+                            f"incomplete checkpoint coverage (missing {len(missing_seqs)} seqs)",
+                        )
+
+            if org_id is not None:
+                return {
+                    "valid": True,
+                    "scope": org_id,
+                    "org_events_checked": org_count,
+                    "org_head_hash": org_last_hash,
+                    "hmac_verified": bool(self._signing_key),
+                    "external_checkpoints_verified": bool(self.checkpoint_sink and self._signing_key),
+                }
 
             return {
                 "valid": True,
+                "scope": "all",
                 "checked_events": len(rows),
                 "head_hash": expected_prev,
                 "hmac_verified": bool(self._signing_key),
-                "external_checkpoints_verified": bool(self._checkpoint_path and self._signing_key),
+                "external_checkpoints_verified": bool(self.checkpoint_sink and self._signing_key),
                 "external_checkpoint_count": len(checkpoint_seqs),
             }
+
+    @staticmethod
+    def _scoped_failure(org_id: str | None, seq: int, reason: str) -> dict[str, Any]:
+        if org_id is not None:
+            return {"valid": False, "scope": org_id, "reason": "ledger integrity verification failed"}
+        return {"valid": False, "checked_events": seq, "broken_at_seq": seq, "reason": reason}

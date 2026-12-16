@@ -19,15 +19,15 @@ SentinelCore pairs a cryptographic data-retention & tamper-evident audit engine 
    - All published numbers across `README.md`, `docs/threat-model.md`, `docs/research-paper.md`, and `docs/benchmark-report.md` are generated automatically from `benchmarks/latest_results.json` and guarded in CI by `benchmarks/test_doc_consistency.py`.
 
 <!-- BEGIN_CANONICAL_METRICS:RESEARCH_PAPER -->
-## 3. Observed Canonical Results (`Android` / `aarch64` / `clang version 21.1.8`, Clean Commit `ddb21a2`)
-Derived verbatim from [benchmarks/latest_results.json](../benchmarks/latest_results.json) (`source_tree_sha256=e941f6abd8df36ced0b84ebeeea74f23601c1ac9f76c902b2eecc497feaa3a44`). See [docs/benchmark-report.md](benchmark-report.md) and live CI `x86_64` runs on GitHub Pages for full distributions.
+## 3. Observed Canonical Results (`Android` / `aarch64` / `clang version 21.1.8`, Clean Commit `b23a166`, `ci_run_id=None`)
+Derived verbatim from [benchmarks/latest_results.json](../benchmarks/latest_results.json) (`source_tree_sha256=8cc45a98af8149c8a4789ce623d5de641c90e95bc056de7cc12dab0ee6dba4a0`). Local commits capture the host snapshot (`Android/aarch64`); GitHub Actions regenerates live `Linux/x86_64` + `Z3` + `radare2` numbers on GitHub Pages. Sub-percent negative `balanced` timing deltas reflect run-to-run measurement noise within stdev, not execution speedups.
 
-- **Fuzz & IR Semantics:** `100 / 100` fuzz pairs + `nsw`/`nuw`/multi-edge PHI/loop IR tests (`test_llvm_ir_semantics.py`) preserved exact outputs.
+- **Fuzz & Formal IR Translation Validation:** `100 / 100` differential fuzz pairs, `nsw`/`nuw`/multi-edge PHI/loop IR tests (`test_llvm_ir_semantics.py`), and Alive2-style Z3 IR refinement validation (`test_llvm_formal_translation.py`) preserved exact semantics with poison-safety verified.
 - **Workloads `full` vs `balanced` (`-O2`, `internal_clock_monotonic`):**
-  - `matrix_convolve.c` (`21.067ms` base, `N=7`): `+125.70%` (`full`) → **`-2.33%`** (`balanced`, `45` hot ops skipped)
-  - `sha256_merkle_batch.c` (`22.358ms` base, `N=7`): `+130.81%` (`full`) → **`+0.55%`** (`balanced`, `48` hot ops skipped)
-  - `spn_stream_cipher.c` (`13.971ms` base, `N=7`): `+19.86%` (`full`) → **`+0.28%`** (`balanced`, `40` hot ops skipped)
-  - `xorshift_cipher.c` (`N=15`/`N=9`): `+192.81%` (`full`) → **`+39.23%`** (`balanced`, `13` hot ops skipped)
+  - `matrix_convolve.c` (`68.303ms` base, `N=7`): `+125.06%` (`full`) → **`+0.10%`** (`balanced`, `45` hot ops skipped)
+  - `sha256_merkle_batch.c` (`72.647ms` base, `N=7`): `+131.09%` (`full`) → **`-0.96%`** (`balanced`, `48` hot ops skipped)
+  - `spn_stream_cipher.c` (`45.622ms` base, `N=7`): `+19.48%` (`full`) → **`+0.58%`** (`balanced`, `40` hot ops skipped)
+  - `xorshift_cipher.c` (`N=15`/`N=9`): `+191.70%` (`full`) → **`+30.85%`** (`balanced`, `13` hot ops skipped)
 - **40-Kernel Stripped-ELF, Constant Blinding & CFG Validation:**
   - Behaviour preservation: `40 / 40` (`100%`)
   - Stripped ELF (`-s`) machine instructions / bool-arith expansion: `+95.85%` / `+341.21%`

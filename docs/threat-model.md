@@ -21,14 +21,15 @@ SentinelCore follows a strict evidence-first rule: **no security guarantee is cl
 ## MirageCC Threat Model (Experimental Research Platform)
 
 <!-- BEGIN_CANONICAL_METRICS:THREAT_MODEL -->
-### Canonical Measured MirageCC Evidence (`Android` / `aarch64`, commit `ddb21a2`)
+### Canonical Measured MirageCC Evidence (`Android` / `aarch64`, commit `b23a166`, `ci_run_id=None`)
+- **Provenance & Variance Scope:** This committed block measures the local snapshot (`Android/aarch64` when regenerated locally, `ci_run_id=null`); the `Linux/x86_64` CI runner regenerates its own OIDC-attested measurements on GitHub Pages. Negative `balanced` deltas are timing jitter within stdev, not speedups.
 - **Static Constant & CFG Surface:** Two-share entry-hoisted XOR blinding reduces 40-kernel stripped-object hex constant exposure to **`0/50` (`0.0`)** (`0.2` across the 5 sample executables due to a `.rodata` array in `quicksort_bench.c`). Decoy CFG diamonds and MBA expand stripped-ELF (`-s`) instructions by **`+95.85%`** and stripped-object native basic blocks by **`+86.67%`** (validated against LLVM `opt -passes=dot-cfg`: `MAE=1.95` BBs, `r=0.968` across 80 graphs).
 - **Classifier Feature Shift (40 Kernels):** `NearestCentroid` `67.5% → 60.0%`, `kNN-3` `67.5% → 35.0%` (`40.0%` post-`O3`), `GaussianNB` `60.0% → 47.5%` (`47.5%` post-`O3`).
-- **Pattern & Symbolic Recovery Limits:** Our SSA MBA pattern oracle identifies `422` injected patterns pre-`O3` and `137` post-`O3`; Z3 symbolic recovery (`radare2` + Z3 on CI `ubuntu-latest`) proves constant-blinding shares are statically hidden yet symbolically recoverable from live shares.
+- **Pattern, Formal Z3 Translation & Symbolic Recovery:** Our SSA MBA pattern oracle identifies `422` injected patterns pre-`O3` and `137` post-`O3`; `test_llvm_formal_translation.py` + `Z3` (`ubuntu-latest` CI) prove Alive2-style `base_defined => mir_defined & base_ret == mir_ret` across loop-free corpus kernels (`0` counterexamples) while demonstrating that 2-share constant blinding resists static scanning yet remains recoverable from live shares.
 - **Realistic Workload Latency (`full` vs `balanced` `MIRAGE_PROFILE`, `internal_clock_monotonic`, `N=7`):**
-  - `matrix_convolve.c` (`21.067ms` base): `+125.70%` (`full`) → **`-2.33%`** (`balanced`)
-  - `sha256_merkle_batch.c` (`22.358ms` base): `+130.81%` (`full`) → **`+0.55%`** (`balanced`)
-  - `spn_stream_cipher.c` (`13.971ms` base): `+19.86%` (`full`) → **`+0.28%`** (`balanced`)
+  - `matrix_convolve.c` (`68.303ms` base): `+125.06%` (`full`) → **`+0.10%`** (`balanced`)
+  - `sha256_merkle_batch.c` (`72.647ms` base): `+131.09%` (`full`) → **`-0.96%`** (`balanced`)
+  - `spn_stream_cipher.c` (`45.622ms` base): `+19.48%` (`full`) → **`+0.58%`** (`balanced`)
 <!-- END_CANONICAL_METRICS:THREAT_MODEL -->
 
 ### Known Limitations (v1.3 Scope — MirageCC)

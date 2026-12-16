@@ -33,10 +33,12 @@ jobs:
           sudo apt-get install -y clang llvm-dev
           pip install cryptography
 
-      - name: Run HalfLifeFS unit & subprocess crash tests
+      - name: Run HalfLifeFS unit, subprocess crash, remote resilience & stress tests
         run: |
           python3 halflife-engine/tests/test_halflife.py
           python3 halflife-engine/tests/test_crash_subprocess.py
+          python3 halflife-engine/tests/test_remote_resilience.py
+          python3 halflife-engine/tests/test_stress_concurrency.py
 
       - name: Run Control Center API tests
         run: python3 backend/test_api.py
@@ -46,12 +48,13 @@ jobs:
           cd mirage-engine
           make
 
-      - name: Run MirageCC fuzz, adversarial & baseline tests
+      - name: Run MirageCC fuzz, RE workflow, adversarial & baseline tests
         run: |
           python3 mirage-engine/tests/fuzz_equivalence.py
           python3 mirage-engine/tests/test_mirage.py
           python3 mirage-engine/analysis/adversarial_eval.py
           python3 mirage-engine/analysis/deobfuscation_eval.py
+          python3 mirage-engine/analysis/re_workflow_eval.py
           python3 benchmarks/run_suite.py
           python3 scripts/demo.py
 

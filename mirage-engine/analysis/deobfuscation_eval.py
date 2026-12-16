@@ -1,4 +1,4 @@
-"""Independent MirageCC evaluation: 24-kernel corpus, 3 baseline classifiers & opt -O3 survival."""
+"""Independent MirageCC evaluation: 40-kernel corpus, 3 baseline classifiers, opt -O3 survival & stripped-ELF metrics."""
 
 from __future__ import annotations
 
@@ -275,7 +275,7 @@ def evaluate_corpus() -> dict[str, Any]:
     avg_stripped_arith_exp = round(sum(r["stripped_re_metrics"]["bool_arith_expansion_pct"] for r in records) / max(n, 1), 2)
     nc = summary_models["nearest_centroid"]
     return {
-        "evaluation": "MirageCC v0.8 Multi-Classifier, Stripped-Binary & De-obfuscation Evaluation",
+        "evaluation": "MirageCC v0.9 Multi-Classifier, Stripped-Binary & De-obfuscation Evaluation",
         "corpus_size": n,
         "all_behaviours_preserved": all(r["behaviour_preserved"] for r in records),
         "baseline_classifier_accuracy": nc["baseline_accuracy"],

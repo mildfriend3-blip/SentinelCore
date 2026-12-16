@@ -77,15 +77,16 @@ def _inspect_static_features(binary: Path, expected_constants: list[str]) -> dic
     }
 
 
-def evaluate_adversarial_resilience() -> dict[str, Any]:
+def evaluate_adversarial_resilience(precomputed_samples: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     if not PLUGIN_PATH.exists():
         subprocess.run(["make"], cwd=MIRAGE_DIR, check=True)
 
+    by_sample = {s["sample"]: s for s in (precomputed_samples or [])}
     sample_reports = []
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
         for src in sorted(SAMPLES_DIR.glob("*.c")):
-            bench = benchmark_sample(src, opt_level="-O2", runs=5)
+            bench = by_sample.get(src.name) or benchmark_sample(src, opt_level="-O2", runs=15, warmup=2)
             base_bin = tmp_dir / f"{src.stem}_base"
             mir_bin = tmp_dir / f"{src.stem}_mir"
             subprocess.run(["clang", "-O2", str(src), "-o", str(base_bin)], check=True)
@@ -101,9 +102,12 @@ def evaluate_adversarial_resilience() -> dict[str, Any]:
             sample_reports.append(
                 {
                     "sample": src.name,
+                    "timing_source": bench.get("timing_source"),
                     "behaviour_preserved": bench["behaviour_preserved"],
                     "binary_size_overhead_pct": bench["binary_size_overhead_pct"],
                     "execution_time_overhead_pct": bench["execution_time_overhead_pct"],
+                    "wall_execution_time_overhead_pct": bench.get("wall_execution_time_overhead_pct"),
+                    "internal_execution_time_overhead_pct": bench.get("internal_execution_time_overhead_pct"),
                     "baseline_analysis": base_feat,
                     "mirage_analysis": mir_feat,
                     "boolean_to_add_ratio_delta": round(
@@ -118,12 +122,12 @@ def evaluate_adversarial_resilience() -> dict[str, Any]:
             )
 
     return {
-        "evaluation": "MirageCC Adversarial Static-Analysis Baseline vs Transformed",
+        "evaluation": "MirageCC v0.9 Adversarial Static-Analysis Baseline vs Transformed",
         "all_behaviours_preserved": all(r["behaviour_preserved"] for r in sample_reports),
         "methodology_note": (
             "Measures static mnemonic entropy, boolean-to-add MBA expansion, instruction growth, "
-            "and literal constant visibility. Literal constants remain recoverable because constant "
-            "blinding is not yet implemented in MirageCC v0.8."
+            "and literal constant visibility alongside reconciled N=15 median benchmark timings. "
+            "Literal constants remain recoverable because constant blinding is not yet implemented in MirageCC v0.9."
         ),
         "samples": sample_reports,
     }

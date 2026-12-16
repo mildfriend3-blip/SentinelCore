@@ -108,15 +108,30 @@ def benchmark_sample(source_path: Path, opt_level: str = "-O2", runs: int = 15, 
         base_out, base_rc, base_consistent, base_wall, base_int = _measure_runs(base_bin, runs=runs, warmup=warmup)
         mir_out, mir_rc, mir_consistent, mir_wall, mir_int = _measure_runs(mirage_bin, runs=runs, warmup=warmup)
 
-        base_stats = base_int if base_int is not None else base_wall
-        mir_stats = mir_int if mir_int is not None else mir_wall
+        wall_overhead_pct = round(
+            ((mir_wall["median_ms"] - base_wall["median_ms"]) / max(base_wall["median_ms"], 0.001)) * 100.0, 2
+        )
+        if base_int is not None and mir_int is not None:
+            timing_source = f"internal_clock_monotonic (N={runs} measured, {warmup} warmup)"
+            base_stats = base_int
+            mir_stats = mir_int
+            int_overhead_pct: float | None = round(
+                ((mir_int["median_ms"] - base_int["median_ms"]) / max(base_int["median_ms"], 0.001)) * 100.0, 2
+            )
+            time_overhead_pct = int_overhead_pct
+        else:
+            timing_source = f"subprocess_wall_median (N={runs} measured, {warmup} warmup)"
+            base_stats = base_wall
+            mir_stats = mir_wall
+            int_overhead_pct = None
+            time_overhead_pct = wall_overhead_pct
+
         base_ms = base_stats["median_ms"]
         mir_ms = mir_stats["median_ms"]
 
         base_size = base_bin.stat().st_size
         mir_size = mirage_bin.stat().st_size
         size_overhead_pct = round(((mir_size - base_size) / base_size) * 100.0, 2)
-        time_overhead_pct = round(((mir_ms - base_ms) / max(base_ms, 0.001)) * 100.0, 2)
 
         base_disasm = analyze_binary(base_bin)
         mir_disasm = analyze_binary(mirage_bin)
@@ -130,7 +145,9 @@ def benchmark_sample(source_path: Path, opt_level: str = "-O2", runs: int = 15, 
         return {
             "sample": source_path.name,
             "opt_level": opt_level,
-            "timing_source": "internal_clock_monotonic" if base_int is not None else "wall_median",
+            "timing_source": timing_source,
+            "timing_trials": runs,
+            "warmup_discarded": warmup,
             "all_trials_consistent": base_consistent and mir_consistent,
             "behaviour_preserved": base_consistent and mir_consistent and (base_out == mir_out) and (base_rc == mir_rc),
             "baseline_output": base_out,
@@ -142,7 +159,11 @@ def benchmark_sample(source_path: Path, opt_level: str = "-O2", runs: int = 15, 
             "mirage_avg_ms": mir_ms,
             "baseline_timing_stats": base_stats,
             "mirage_timing_stats": mir_stats,
+            "baseline_wall_timing_stats": base_wall,
+            "mirage_wall_timing_stats": mir_wall,
             "execution_time_overhead_pct": time_overhead_pct,
+            "wall_execution_time_overhead_pct": wall_overhead_pct,
+            "internal_execution_time_overhead_pct": int_overhead_pct,
             "disassembly": {
                 "baseline": base_disasm,
                 "mirage": mir_disasm,

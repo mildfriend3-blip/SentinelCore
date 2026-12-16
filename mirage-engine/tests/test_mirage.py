@@ -10,7 +10,10 @@ from pathlib import Path
 MIRAGE_DIR = Path(__file__).resolve().parents[1]
 if str(MIRAGE_DIR / "benchmarks") not in sys.path:
     sys.path.insert(0, str(MIRAGE_DIR / "benchmarks"))
+if str(MIRAGE_DIR / "analysis") not in sys.path:
+    sys.path.insert(0, str(MIRAGE_DIR / "analysis"))
 
+from re_workflow_eval import analyze_stripped_native_cfg, run_pattern_deobfuscation_oracle
 from run_benchmarks import _measure_runs, run_all
 
 
@@ -57,6 +60,36 @@ int main(void) {{
             subprocess.run(["clang", str(src), "-o", str(bin_path)], check=True)
             _, _, consistent, _, _ = _measure_runs(bin_path, runs=5, warmup=1)
             self.assertFalse(consistent)
+
+    def test_re_workflow_oracle_and_stripped_cfg(self) -> None:
+        synthetic_ir = """
+define i32 @kernel(i32 %a, i32 %b) {
+entry:
+  %0 = xor i32 %a, %b
+  %1 = and i32 %a, %b
+  %2 = shl i32 %1, 1
+  %3 = add i32 %0, %2
+  %4 = add i32 %a, 1
+  %5 = mul i32 %a, %4
+  %6 = and i32 %5, 1
+  %7 = icmp eq i32 %6, 0
+  ret i32 %3
+}
+"""
+        oracle = run_pattern_deobfuscation_oracle(synthetic_ir)
+        self.assertEqual(oracle["cracked_mba_add"], 1)
+        self.assertEqual(oracle["cracked_opaque_predicates"], 1)
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            src = td_path / "cfg_probe.c"
+            obj = td_path / "cfg_probe.o"
+            src.write_text("int f(int x) { return (x & 1) ? (x + 3) : (x ^ 7); }\n", encoding="utf-8")
+            subprocess.run(["clang", "-O2", "-c", str(src), "-o", str(obj)], check=True)
+            cfg = analyze_stripped_native_cfg(obj)
+            self.assertGreater(cfg["instructions"], 0)
+            self.assertGreaterEqual(cfg["basic_blocks"], 1)
+            self.assertGreaterEqual(cfg["cyclomatic_complexity"], 1)
 
 
 if __name__ == "__main__":

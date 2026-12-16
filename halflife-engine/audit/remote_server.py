@@ -1,13 +1,19 @@
-"""Persistent append-only HTTP checkpoint server enforcing Bearer auth & Idempotency-Key."""
+"""Persistent append-only HTTP checkpoint reference server enforcing Bearer auth, SQLite WAL backup/restore & Idempotency-Key."""
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import os
 import sqlite3
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+
+from core.fs_utils import fsync_dir
 
 
 class IdempotentCheckpointStore:
@@ -38,11 +44,18 @@ class IdempotentCheckpointStore:
             self.conn.close()
 
     def put(self, cp: dict[str, Any], idem_key: str | None) -> tuple[int, dict[str, Any]]:
+        if not isinstance(cp, dict):
+            return 400, {"error": "Checkpoint payload must be a JSON object"}
         if not idem_key:
             return 400, {"error": "Missing Idempotency-Key header"}
         if "seq" not in cp or "entry_hash" not in cp:
             return 400, {"error": "Checkpoint must include seq and entry_hash"}
-        seq = int(cp["seq"])
+        try:
+            seq = int(cp["seq"])
+        except (TypeError, ValueError):
+            return 400, {"error": "Checkpoint seq must be an integer"}
+        if seq <= 0 or not isinstance(cp["entry_hash"], str) or not cp["entry_hash"]:
+            return 400, {"error": "Checkpoint requires positive seq and non-empty entry_hash"}
         entry_hash = cp["entry_hash"]
 
         with self._lock:
@@ -81,20 +94,110 @@ class IdempotentCheckpointStore:
             ).fetchall()
         return [json.loads(r[0]) for r in rows]
 
+    def backup_to(self, dest_path: str | Path) -> dict[str, Any]:
+        """Create a consistent SQLite hot backup via sqlite3 Connection.backup() + fsync verification."""
+        target = Path(dest_path).resolve()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+        with self._lock:
+            self.conn.commit()
+            dst = sqlite3.connect(str(tmp_path))
+            try:
+                self.conn.backup(dst)
+                dst.commit()
+                integrity = dst.execute("PRAGMA integrity_check;").fetchone()
+                if not integrity or integrity[0] != "ok":
+                    raise RuntimeError(f"Backup integrity check failed: {integrity}")
+                stats = dst.execute(
+                    "SELECT COUNT(*), COALESCE(MAX(seq), 0) FROM remote_checkpoints"
+                ).fetchone()
+            finally:
+                dst.close()
+
+            fd = os.open(tmp_path, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.replace(tmp_path, target)
+            fsync_dir(target.parent)
+
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        return {
+            "backup_path": str(target),
+            "checkpoint_count": int(stats[0]),
+            "latest_seq": int(stats[1]),
+            "sha256": digest,
+        }
+
+    @classmethod
+    def restore_from(
+        cls,
+        backup_path: str | Path,
+        db_path: str | Path,
+        expected_sha256: str | None = None,
+    ) -> "IdempotentCheckpointStore":
+        """Verify backup integrity/checksum and restore atomically to db_path."""
+        src = Path(backup_path).resolve()
+        if not src.exists():
+            raise FileNotFoundError(f"Backup file not found: {src}")
+        raw = src.read_bytes()
+        actual_sha = hashlib.sha256(raw).hexdigest()
+        if expected_sha256 and not hmac.compare_digest(actual_sha, expected_sha256):
+            raise ValueError("Backup SHA-256 mismatch")
+
+        probe = sqlite3.connect(str(src))
+        try:
+            integrity = probe.execute("PRAGMA integrity_check;").fetchone()
+            if not integrity or integrity[0] != "ok":
+                raise RuntimeError(f"Corrupt backup integrity_check: {integrity}")
+            seqs = [int(r[0]) for r in probe.execute("SELECT seq FROM remote_checkpoints ORDER BY seq ASC")]
+            if seqs and seqs != list(range(seqs[0], seqs[0] + len(seqs))):
+                raise RuntimeError("Non-contiguous checkpoint sequence numbers in backup")
+        finally:
+            probe.close()
+
+        target = Path(db_path).resolve()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp_db = target.with_name(f".{target.name}.restore.{os.getpid()}.tmp")
+        tmp_db.write_bytes(raw)
+        fd = os.open(tmp_db, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+        for suffix in ("-wal", "-shm"):
+            sidecar = Path(f"{target}{suffix}")
+            if sidecar.exists():
+                sidecar.unlink()
+
+        os.replace(tmp_db, target)
+        fsync_dir(target.parent)
+        return cls(db_path=target)
+
 
 def start_reference_checkpoint_server(
     auth_token: str,
     db_path: str | Path = ":memory:",
+    backup_dir: str | Path | None = None,
+    max_body_bytes: int = 65536,
 ) -> tuple[ThreadingHTTPServer, IdempotentCheckpointStore, threading.Thread]:
     """Start a persistent append-only HTTP checkpoint server on an ephemeral localhost port."""
     store = IdempotentCheckpointStore(db_path=db_path)
+    resolved_backup_dir = Path(backup_dir).resolve() if backup_dir else None
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             pass
 
         def _authed(self) -> bool:
-            if self.headers.get("Authorization") != f"Bearer {auth_token}":
+            header = self.headers.get("Authorization", "")
+            if not header.startswith("Bearer "):
+                self._send(401, {"error": "Unauthorized"})
+                return False
+            presented = header[len("Bearer "):].strip()
+            if not presented or not hmac.compare_digest(presented, auth_token):
                 self._send(401, {"error": "Unauthorized"})
                 return False
             return True
@@ -115,8 +218,35 @@ def start_reference_checkpoint_server(
         def do_POST(self) -> None:  # noqa: N802
             if not self._authed():
                 return
-            length = int(self.headers.get("Content-Length", "0"))
-            cp = json.loads(self.rfile.read(length).decode("utf-8"))
+            if self.path.rstrip("/") == "/checkpoints/backup":
+                if resolved_backup_dir is None:
+                    self._send(501, {"error": "Backup directory is not configured on this reference server"})
+                    return
+                ts = int(time.time() * 1000)
+                dest = resolved_backup_dir / f"checkpoints_backup_{ts}.db"
+                info = store.backup_to(dest)
+                self._send(201, {"status": "backed_up", **info})
+                return
+
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._send(400, {"error": "Invalid Content-Length header"})
+                return
+            if length < 0:
+                self._send(400, {"error": "Negative Content-Length header"})
+                return
+            if length > max_body_bytes:
+                self._send(413, {"error": "Request payload exceeds limit"})
+                return
+
+            raw = self.rfile.read(length)
+            try:
+                cp = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                self._send(400, {"error": "Malformed JSON payload"})
+                return
+
             code, resp = store.put(cp, self.headers.get("Idempotency-Key"))
             self._send(code, resp)
 

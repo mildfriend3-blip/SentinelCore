@@ -30,6 +30,7 @@ from deobfuscation_eval import evaluate_corpus as evaluate_deobfuscation_corpus
 from provenance import collect_provenance, sign_benchmark_artifacts
 from re_workflow_eval import evaluate_re_workflows
 from run_benchmarks import run_all as run_mirage_benchmarks
+from sync_docs import sync_all_docs
 
 
 def run_halflife_benchmarks() -> dict[str, Any]:
@@ -112,7 +113,8 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
             f"`executed` (`{z3_o['engine']}`: `{z3_o['identities_proven_invertible']}/"
             f"{z3_o['identities_tested']}` MBA rules proven, `{z3_o.get('emitted_opaque_predicates_solved_unsat', 0)}` "
             f"emitted opaque predicates solved unsat, `{z3_o.get('lifted_ir_kernels_simplified_equiv', 0)}` "
-            f"lifted IR kernels checked)"
+            f"lifted IR kernels checked, `{z3_o.get('blinded_shares_z3_recovered', 0)}/{z3_o.get('blinded_shares_seen', 0)}` "
+            f"blinded shares symbolically recovered)"
         )
 
     bal_by_sample = {s["sample"]: s for s in mir.get("selective_balanced_samples", [])}
@@ -120,7 +122,7 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
     wl_bal_map = {s["sample"]: s for s in mir.get("realistic_workloads", {}).get("balanced", [])}
 
     lines = [
-        "# SentinelCore v1.1 Reproducible Benchmark Report",
+        "# SentinelCore v1.2 Reproducible Benchmark Report",
         "",
         "Generated automatically by `python3 benchmarks/run_suite.py` with Ed25519 integrity manifest "
         "[benchmarks/latest_results.manifest.json](../benchmarks/latest_results.manifest.json) "
@@ -232,6 +234,7 @@ def run_full_suite(write_output: bool = True) -> dict[str, Any]:
         dash_path.write_text(payload, encoding="utf-8")
         report_path = ROOT / "docs" / "benchmark-report.md"
         report_path.write_text(_render_markdown_report(combined), encoding="utf-8")
+        sync_all_docs(ROOT, combined)
         sign_benchmark_artifacts(ROOT, [out_path, dash_path, report_path], provenance)
     return combined
 

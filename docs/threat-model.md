@@ -1,30 +1,33 @@
-# SentinelCore v1.1 Threat Model & Honest Limitations
+# SentinelCore v1.2 Threat Model & Honest Limitations
 
 SentinelCore follows a strict evidence-first rule: **no security guarantee is claimed without empirical testing and explicit boundary documentation.** See also [docs/security-review.md](security-review.md).
 
 ## HalfLifeFS Threat Model
 ### What it mitigates
-- **Post-expiry local key access**: Destroying a record's DEK scrubs `wrap_nonce` and `wrapped_dek` in SQLite with `PRAGMA secure_delete = ON` (zeroing freed B-tree pages) and verifies KEK unwrap failure (`InvalidTag`).
+- **Post-expiry local key access & external KMS isolation**: Destroying a record's DEK scrubs `wrap_nonce` and `wrapped_dek` in SQLite with `PRAGMA secure_delete = ON` and verifies unwrap failure (`InvalidTag`). Under `HttpKmsKeyProvider` (`SENTINELCORE_KMS_URL`), the master KEK resides strictly outside the database process, and global KMS revocation blocks all future unwraps (`test_kms_and_worm.py`).
 - **Ciphertext or metadata tampering**: AES-256-GCM authentication tags + AAD (`record_id`, `policy_id`) detect bit-flips or record swapping.
-- **Database-only audit history rewrites, cross-process races & abrupt crashes**: Audit events are SHA-256 hash-chained, HMAC-SHA256 signed (`SENTINELCORE_AUDIT_KEY`), and committed locally before idempotent `(seq, entry_hash)` anchoring via `CheckpointSink`. `FileCheckpointSink` uses cross-process `fcntl.flock` locking, `os.fsync()` on files/directories, and raises `DirectorySyncError` on sync failure. `RemoteAppendCheckpointSink` is tested against the SQLite WAL `IdempotentCheckpointStore` reference server surviving restarts, enforcing constant-time Bearer auth (`401`), `413` body limits, `409` hash-conflict rejection, online SQLite hot backup/restore with SHA-256 verification, HTTP `503` recovery reconciliation, and automated disaster-recovery backup-lag backfills (`resync_missing_checkpoints()`, verified by `scripts/backup_restore_drill.py`).
+- **Database-only audit history rewrites, cross-process races & abrupt crashes**: Audit events are SHA-256 hash-chained, HMAC-SHA256 signed (`SENTINELCORE_AUDIT_KEY`), and committed locally before idempotent `(seq, entry_hash)` anchoring via `CheckpointSink`. `FileCheckpointSink` uses cross-process `fcntl.flock` locking, `os.fsync()`, and raises `DirectorySyncError`. `RemoteAppendCheckpointSink` is tested against `IdempotentCheckpointStore` surviving restarts with constant-time Bearer auth (`401`), `413` limits, `409` conflict rejection, WORM Object-Lock retention rejecting `DELETE`/`PUT` (`403`), online SQLite hot backup/restore, `503` recovery, and `resync_missing_checkpoints()` disaster drills.
 - **Multi-tenant & API boundary enforcement**: All `/api/*` endpoints (except `/api/health`) require Bearer token authentication, RBAC permission checks, strict `org_id` scoping across records, audit events, org-scoped chain metadata, and expiry sweeps, strict CORS allowlisting, request-size limits (`413`), and server-derived audit actors.
-- **Concurrent & multi-process database access**: `HalfLifeEngine`, `AuditLedger`, and `AuthStore` synchronize multi-threaded requests via a shared `RLock`, SQLite WAL mode, and `busy_timeout = 5000`, verified across `8` concurrent worker threads (`120` mixed record ops) and `6` concurrent OS processes (`150` dual-sink checkpoints).
+- **Concurrent & multi-process database access**: `HalfLifeEngine`, `AuditLedger`, and `AuthStore` synchronize multi-threaded requests via a shared `RLock`, SQLite WAL mode, and `busy_timeout = 5000`, verified across `8` concurrent worker threads and `6` concurrent OS processes.
 
-### Known Limitations (v1.1 Scope)
-1. **Strict-mode rollback is compensating, not distributed 2PC**: If the process is killed (`SIGKILL`) in the narrow window *after* SQLite commits and *before* the strict-mode compensating delete completes, the event remains durably in `audit_events` + `checkpoint_outbox` and converges on restart via `reconcile_checkpoints()`.
-2. **Local checkpoint files are not true WORM immutability**: `fcntl.flock` + `DirectorySyncError` prevent concurrent local write races and unsynced writes, **not** a privileged host/root attacker modifying local files. Production deployments require a separate WORM / S3 Object-Lock service.
-3. **Remote server is a reference implementation**: `IdempotentCheckpointStore` proves SQLite persistence, auth, hot backup/restore, and idempotent replay in tests, **not** multi-region high availability, replicated consensus, or managed key custody.
-4. **Pre-erasure disk/VM snapshots**: If an attacker captures a full filesystem/VM snapshot *before* key destruction (and obtains `SENTINELCORE_MASTER_KEY`), cryptographic erasure after the snapshot cannot retroactively invalidate the snapshot copy.
-5. **Local-dev fallback key**: When `SENTINELCORE_MASTER_KEY` and `SENTINELCORE_KEY_PATH` are unset, HalfLifeFS falls back to a `.master.key` file (`0600`) co-located with the database and flags `co_located_with_db: true`.
+### Known Limitations (v1.2 Scope)
+1. **Strict-mode rollback is compensating, not distributed 2PC**: If killed (`SIGKILL`) after SQLite commit and before strict-mode compensating delete, the event remains in `audit_events` + `checkpoint_outbox` and converges on restart via `reconcile_checkpoints()`.
+2. **Local checkpoint files are not true WORM immutability**: `fcntl.flock` + `DirectorySyncError` prevent local write races and unsynced writes, **not** a privileged root attacker. Production deployments must configure a separate WORM / S3 Object-Lock service (simulated by `worm_retention_seconds` on `remote_server.py`).
+3. **Reference KMS & checkpoint server scope**: `kms.py` and `remote_server.py` are single-host reference implementations proving protocol/isolation semantics; production requires cloud HSM/KMS and multi-region WORM storage.
+4. **Pre-erasure disk/VM snapshots**: Deleting a DEK cannot retroactively invalidate a full snapshot captured prior to erasure if the snapshot also includes the KEK.
+5. **Local-dev fallback key**: When `SENTINELCORE_KMS_URL`, `SENTINELCORE_MASTER_KEY`, and `SENTINELCORE_KEY_PATH` are unset, HalfLifeFS falls back to a `.master.key` file (`0600`) co-located with SQLite and flags `co_located_with_db: true`.
 6. **TLS deployment**: `deploy/Caddyfile` is a configuration template; operators must verify that their deployed reverse proxy enforces TLS in production.
-7. **Python memory lifetimes**: `bytearray` buffers are zeroed via `secure_zero()`, but Python immutable `bytes` objects and OS/SQLite caches may retain transient copies until garbage collection or OS page reuse.
+7. **Python memory lifetimes**: `bytearray` buffers are zeroed via `secure_zero()`, whereas immutable `bytes` and OS page caches are reclaimed asynchronously.
 
 ## MirageCC Threat Model (Experimental Research Platform)
-### What it mitigates
-- **Naive AST signatures, simple CFG stripping & static constant scanning**: Entry-hoisted volatile XOR constant blinding reduces 40-kernel stripped-object hex constant exposure from `44/50` (`88.0%`) to **`0/50` (`0.0%`)** (`20.0%` on 5 sample executables due to a `.rodata` constant array in `quicksort_bench.c`). Volatile-backed decoy diamonds and MBA identities expand stripped-ELF (`-s`) disassembly instructions (`+71.99%`), boolean/arithmetic ops (`+248.13%`), and native basic blocks (`+86.67%`, validated against LLVM `opt -passes=dot-cfg` with `r=0.968` and `1.95` BB MAE across 80 graphs), while `opt -O3` simplifies `0.0%` of injected IR CFG blocks. All 3 structural classifiers drop post-MirageCC (`kNN-3`: `67.5% → 40.0%`; `NearestCentroid`: `67.5% → 60.0%`; `GaussianNB`: `60.0% → 50.0%`).
 
-### Known Limitations (v1.1 Scope)
-1. **Structural MBA & opaque predicates remain pattern-recognizable**: On the 40-kernel corpus, `re_workflow_eval.py`'s SSA pattern oracle detects `416` injected MBA/opaque patterns pre-`O3` and `136` residual patterns post-`O3`. `radare2` + Z3 SSA lifting run automatically on CI `ubuntu-latest` hosts and report `not_installed_on_host` locally on Termux/`aarch64`.
-2. **Global `.rodata` arrays & single-layer XOR shares remain unblinded/invertible**: Global read-only initializer tables (such as `quicksort_bench.c`) remain exposed (`0.2` sample rate), and entry-hoisted 1-share XOR blinding prevents trivial literal grepping without defending against dynamic tainting or symbolic execution.
-3. **Provenance trust separation**: Local manifests embedded with an ephemeral key check file integrity only; independent third-party signer provenance requires GitHub OIDC Sigstore attestations (`actions/attest-build-provenance@v2`) generated by CI.
-4. **Hot-loop CPU overhead under `full` mode**: On realistic workloads ([docs/benchmark-report.md](benchmark-report.md)), `sha256_merkle_batch.c` incurs `+114.79%` overhead under `full` vs **`+4.41%`** under `MIRAGE_PROFILE=balanced` (`matrix_convolve.c`: `+117.38% → +10.13%`; `spn_stream_cipher.c`: `+17.73% → +2.60%`).
+<!-- BEGIN_CANONICAL_METRICS:THREAT_MODEL -->
+### Canonical Measured MirageCC Evidence
+Populated automatically from `benchmarks/latest_results.json`.
+<!-- END_CANONICAL_METRICS:THREAT_MODEL -->
+
+### Known Limitations (v1.2 Scope)
+1. **Static pattern resistance vs. dynamic/symbolic recovery**: Two-share build-seeded XOR constant blinding (`MIRAGE_SEED`) hides literal constants from static binary/byte scanners (`llvm-objdump` / `.rodata`), **NOT** from dynamic execution, memory inspection, or symbolic solvers (demonstrated directly by Z3 recovering shares in `re_workflow_eval.py`).
+2. **Global `.rodata` arrays remain exposed**: Global read-only initializer tables (such as `quicksort_bench.c`) remain visible in stripped binaries without dynamic table obfuscation.
+3. **LLVM `nsw`/`nuw` semantics**: MiragePass clears `nsw`/`nuw` flags on intermediate MBA bit-slices (`test_llvm_ir_semantics.py`) so signed/unsigned bit-slices never trigger spurious poison; full formal translation validation (`Alive2`) across arbitrary pointer/UB patterns remains out of prototype scope.
+4. **Provenance trust separation**: Local manifests (`ephemeral-run-ed25519`) check file integrity only; independent signer identity relies on GitHub OIDC Sigstore attestations (`gh attestation verify`).

@@ -37,12 +37,16 @@ jobs:
           sudo dpkg -i /tmp/radare2.deb || sudo apt-get install -f -y
           r2 -version
 
-      - name: Run HalfLifeFS unit, crash, resilience, stress, backup drill & API tests
+      - name: Verify committed docs match committed canonical benchmarks
+        run: python3 benchmarks/test_doc_consistency.py
+
+      - name: Run HalfLifeFS unit, crash, resilience, stress, KMS/WORM, backup drill & API tests
         run: |
           python3 halflife-engine/tests/test_halflife.py
           python3 halflife-engine/tests/test_crash_subprocess.py
           python3 halflife-engine/tests/test_remote_resilience.py
           python3 halflife-engine/tests/test_stress_concurrency.py
+          python3 halflife-engine/tests/test_kms_and_worm.py
           python3 backend/test_api.py
           python3 scripts/backup_restore_drill.py
 
@@ -51,12 +55,14 @@ jobs:
           cd mirage-engine
           make
 
-      - name: Run MirageCC fuzz, RE workflow, signed benchmarks & verification
+      - name: Run MirageCC IR semantics, fuzz, RE workflow, signed benchmarks & verification
         run: |
+          python3 mirage-engine/tests/test_llvm_ir_semantics.py
           python3 mirage-engine/tests/fuzz_equivalence.py
           python3 mirage-engine/tests/test_mirage.py
           python3 benchmarks/run_suite.py >/dev/null
           cat docs/benchmark-report.md
+          python3 benchmarks/test_doc_consistency.py
           python3 benchmarks/verify_artifact.py
           python3 scripts/demo.py
 

@@ -27,7 +27,7 @@ from encryption.crypto import (
     secure_zero,
     sha256_hex,
 )
-from encryption.key_provider import resolve_key_provider
+from encryption.key_provider import KeyProvider, resolve_key_provider
 from retention.policies import DEFAULT_POLICIES, RetentionPolicy
 
 
@@ -66,6 +66,7 @@ class HalfLifeEngine:
         checkpoint_path: str | Path | None = None,
         checkpoint_sink: CheckpointSink | None = None,
         strict_checkpoints: bool | None = None,
+        key_provider: KeyProvider | None = None,
     ) -> None:
         self.base_dir = Path(base_dir)
         self.vault_dir = self.base_dir / "vault"
@@ -73,8 +74,8 @@ class HalfLifeEngine:
         self.db_path = self.base_dir / "halflife.db"
         self._lock = threading.RLock()
 
-        self.key_provider = resolve_key_provider(self.base_dir, explicit_master_key=master_key)
-        self._kek = self.key_provider.kek
+        self.key_provider = key_provider or resolve_key_provider(self.base_dir, explicit_master_key=master_key)
+        self._kek = getattr(self.key_provider, "_master_key", None) and self.key_provider.kek or b""
 
         self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self.conn.execute("PRAGMA journal_mode = WAL;")
@@ -253,7 +254,7 @@ class HalfLifeEngine:
             try:
                 dek_bytes = bytes(dek_buf)
                 blob = encrypt_bytes(dek_bytes, data, aad=aad)
-                wrapped = encrypt_bytes(self._kek, dek_bytes, aad=aad)
+                wrap_nonce, wrapped_dek = self.key_provider.wrap_dek(dek_bytes, aad)
                 dek_prefix = sha256_hex(dek_bytes)[:16]
             finally:
                 secure_zero(dek_buf)
@@ -292,7 +293,7 @@ class HalfLifeEngine:
                 INSERT INTO keystore (record_id, wrap_nonce, wrapped_dek, dek_sha256_prefix, destroyed)
                 VALUES (?, ?, ?, ?, 0)
                 """,
-                (record_id, wrapped.nonce, wrapped.ciphertext, dek_prefix),
+                (record_id, wrap_nonce, wrapped_dek, dek_prefix),
             )
             self.conn.commit()
 
@@ -382,7 +383,7 @@ class HalfLifeEngine:
             policy_id, blob_nonce, blob_path, wrap_nonce, wrapped_dek = row
             aad = self._aad(record_id, policy_id)
 
-            dek_buf = bytearray(decrypt_bytes(self._kek, wrap_nonce, wrapped_dek, aad=aad))
+            dek_buf = bytearray(self.key_provider.unwrap_dek(wrap_nonce, wrapped_dek, aad))
             try:
                 ciphertext = Path(blob_path).read_bytes()
                 plaintext = decrypt_bytes(bytes(dek_buf), blob_nonce, ciphertext, aad=aad)
@@ -526,8 +527,8 @@ class HalfLifeEngine:
 
             kek_unwrap_rejected = False
             try:
-                _ = decrypt_bytes(self._kek, wrap_nonce, wrapped_dek, aad=aad)
-            except (InvalidTag, ValueError):
+                _ = self.key_provider.unwrap_dek(wrap_nonce, wrapped_dek, aad)
+            except (InvalidTag, ValueError, PermissionError, RuntimeError):
                 kek_unwrap_rejected = True
 
             blob_exists = Path(blob_path).exists()

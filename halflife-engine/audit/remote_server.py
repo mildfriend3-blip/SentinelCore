@@ -17,11 +17,12 @@ from core.fs_utils import fsync_dir
 
 
 class IdempotentCheckpointStore:
-    """SQLite-backed append-only store enforcing unique seq & Idempotency-Key across restarts."""
+    """SQLite-backed append-only store enforcing unique seq, Idempotency-Key & optional WORM retention lock."""
 
-    def __init__(self, db_path: str | Path = ":memory:") -> None:
+    def __init__(self, db_path: str | Path = ":memory:", worm_retention_seconds: int = 0) -> None:
         self._lock = threading.Lock()
         self.db_path = str(db_path)
+        self.worm_retention_seconds = max(0, int(worm_retention_seconds))
         if self.db_path != ":memory:":
             Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
@@ -33,10 +34,14 @@ class IdempotentCheckpointStore:
                 seq INTEGER PRIMARY KEY,
                 entry_hash TEXT NOT NULL,
                 idempotency_key TEXT UNIQUE NOT NULL,
-                payload_json TEXT NOT NULL
+                payload_json TEXT NOT NULL,
+                retain_until_epoch REAL NOT NULL DEFAULT 0
             )
             """
         )
+        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(remote_checkpoints)").fetchall()}
+        if "retain_until_epoch" not in cols:
+            self.conn.execute("ALTER TABLE remote_checkpoints ADD COLUMN retain_until_epoch REAL NOT NULL DEFAULT 0")
         self.conn.commit()
 
     def close(self) -> None:
@@ -77,15 +82,30 @@ class IdempotentCheckpointStore:
                     return 200, {"status": "duplicate_accepted", "seq": seq}
                 return 409, {"error": f"Conflicting entry_hash for seq={seq}"}
 
+            retain_until = (time.time() + self.worm_retention_seconds) if self.worm_retention_seconds > 0 else 0.0
             self.conn.execute(
                 """
-                INSERT INTO remote_checkpoints (seq, entry_hash, idempotency_key, payload_json)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO remote_checkpoints (seq, entry_hash, idempotency_key, payload_json, retain_until_epoch)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (seq, entry_hash, idem_key, json.dumps(cp)),
+                (seq, entry_hash, idem_key, json.dumps(cp), retain_until),
             )
             self.conn.commit()
-            return 201, {"status": "appended", "seq": seq}
+            return 201, {"status": "appended", "seq": seq, "worm_locked_until": retain_until or None}
+
+    def delete_attempt(self, seq: int | None = None) -> tuple[int, dict[str, Any]]:
+        """Refuse deletion when WORM retention lock is active."""
+        with self._lock:
+            now = time.time()
+            if self.worm_retention_seconds > 0:
+                return 403, {"error": "WORM Object-Lock compliance active; deletion prohibited", "immutable": True}
+            row = self.conn.execute(
+                "SELECT MAX(retain_until_epoch) FROM remote_checkpoints"
+            ).fetchone()
+            max_ret = float(row[0] or 0.0) if row else 0.0
+            if max_ret > now:
+                return 403, {"error": "WORM retention lock not yet expired", "immutable": True}
+            return 405, {"error": "Append-only checkpoint log does not permit DELETE"}
 
     def list_all(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -182,9 +202,10 @@ def start_reference_checkpoint_server(
     db_path: str | Path = ":memory:",
     backup_dir: str | Path | None = None,
     max_body_bytes: int = 65536,
+    worm_retention_seconds: int = 0,
 ) -> tuple[ThreadingHTTPServer, IdempotentCheckpointStore, threading.Thread]:
     """Start a persistent append-only HTTP checkpoint server on an ephemeral localhost port."""
-    store = IdempotentCheckpointStore(db_path=db_path)
+    store = IdempotentCheckpointStore(db_path=db_path, worm_retention_seconds=worm_retention_seconds)
     resolved_backup_dir = Path(backup_dir).resolve() if backup_dir else None
 
     class Handler(BaseHTTPRequestHandler):
@@ -213,7 +234,25 @@ def start_reference_checkpoint_server(
         def do_GET(self) -> None:  # noqa: N802
             if not self._authed():
                 return
-            self._send(200, {"checkpoints": store.list_all()})
+            self._send(
+                200,
+                {
+                    "checkpoints": store.list_all(),
+                    "worm_object_lock_enabled": worm_retention_seconds > 0,
+                    "worm_retention_seconds": worm_retention_seconds,
+                },
+            )
+
+        def do_DELETE(self) -> None:  # noqa: N802
+            if not self._authed():
+                return
+            code, resp = store.delete_attempt()
+            self._send(code, resp)
+
+        def do_PUT(self) -> None:  # noqa: N802
+            if not self._authed():
+                return
+            self._send(403 if worm_retention_seconds > 0 else 405, {"error": "WORM append-only sink rejects overwrites"})
 
         def do_POST(self) -> None:  # noqa: N802
             if not self._authed():

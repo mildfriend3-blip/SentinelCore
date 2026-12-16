@@ -1,4 +1,4 @@
-# SentinelCore v1.1 Security Review: Authentication, Key Custody & Deployment
+# SentinelCore v1.2 Security Review: Authentication, Key Custody & Deployment
 
 This document reviews SentinelCore's security boundaries across authentication, cryptographic key custody, audit checkpoint durability, and deployment topology, distinguishing **verified controls** from **known operational gaps**.
 
@@ -51,4 +51,7 @@ This document reviews SentinelCore's security boundaries across authentication, 
 - **No Built-In TLS:** `backend/server.py` serves plain HTTP on `127.0.0.1:8080` by default and **refuses** non-loopback binds unless `SENTINELCORE_TLS_TERMINATED=1` acknowledges an external TLS reverse proxy.
 - **Reverse Proxy Template:** `deploy/Caddyfile` configures HTTPS termination, `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, and `X-Frame-Options: DENY`.
 - **MirageCC Positioning:** SentinelCore is positioned accurately as a **cryptographic data-retention and tamper-evident audit platform paired with an experimental LLVM-based code-transformation research engine**, **not** an unbreakable anti-reverse-engineering product.
-- **External Review Gaps Remaining:** Production adoption still requires an external KMS/HSM (beyond env/file KEKs), managed WORM/Object-Lock storage, external TLS reverse proxy termination, independent third-party security review of key custody & tenant isolation, and multi-region failover.
+- **External KMS Option (`halflife-engine/encryption/kms.py`):** `HttpKmsKeyProvider` (activated via `SENTINELCORE_KMS_URL` + `SENTINELCORE_KMS_TOKEN` or `key_provider=...`) delegates DEK wrap/unwrap RPCs to an external KMS HTTP daemon (`start_reference_kms_server`), keeping master KEK bytes out of `HalfLifeEngine` (`_kek == b""`) and enforcing immediate global revocation (`/v1/revoke`).
+- **WORM Object-Lock Simulation:** Setting `worm_retention_seconds > 0` on `IdempotentCheckpointStore` rejects `DELETE`/`PUT` mutations with HTTP `403`.
+- **Provenance Verification:** CI benchmark bundles carry GitHub OIDC Sigstore attestations (`gh attestation verify ... --repo mildfriend3-blip/SentinelCore`) in addition to local Ed25519 integrity manifests.
+- **External Review Gaps Remaining:** Production adoption still requires an enterprise KMS/HSM (e.g., AWS KMS / HashiCorp Vault beyond the Python reference server), managed cloud WORM/Object-Lock storage, external TLS reverse proxy termination, independent third-party security review of key custody & tenant isolation, and multi-region failover.

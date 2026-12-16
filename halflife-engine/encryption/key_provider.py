@@ -10,7 +10,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from encryption.crypto import KEY_SIZE_BYTES, generate_key
+from encryption.crypto import KEY_SIZE_BYTES, decrypt_bytes, encrypt_bytes, generate_key
 
 
 def _parse_key_material(raw: str) -> bytes:
@@ -64,13 +64,32 @@ class KeyProvider:
             return _parse_key_material(env_audit)
         return self.derive_subkey("audit-hmac", b"checkpoints")
 
+    def wrap_dek(self, dek: bytes, aad: bytes) -> tuple[bytes, bytes]:
+        """Envelope-wrap a DEK using the KEK; subclasses may delegate to an external KMS."""
+        blob = encrypt_bytes(self.kek, dek, aad=aad)
+        return blob.nonce, blob.ciphertext
+
+    def unwrap_dek(self, wrap_nonce: bytes, wrapped_dek: bytes, aad: bytes) -> bytes:
+        """Unwrap a DEK using the KEK; raises InvalidTag/ValueError on tamper or zeroed key."""
+        return decrypt_bytes(self.kek, wrap_nonce, wrapped_dek, aad=aad)
+
 
 def resolve_key_provider(base_dir: Path, explicit_master_key: bytes | None = None) -> KeyProvider:
-    """Resolve KEK from explicit param, SENTINELCORE_MASTER_KEY, SENTINELCORE_KEY_PATH, or local dev file."""
+    """Resolve KEK from explicit param, SENTINELCORE_KMS_URL, SENTINELCORE_MASTER_KEY, SENTINELCORE_KEY_PATH, or local dev file."""
     if explicit_master_key is not None:
         return KeyProvider(
             explicit_master_key,
             KeyProviderInfo("explicit-memory", "in-memory", co_located_with_db=False),
+        )
+
+    kms_url = os.environ.get("SENTINELCORE_KMS_URL")
+    if kms_url:
+        from encryption.kms import HttpKmsKeyProvider
+
+        return HttpKmsKeyProvider(
+            kms_url=kms_url,
+            auth_token=os.environ.get("SENTINELCORE_KMS_TOKEN", ""),
+            audit_key_hex=os.environ.get("SENTINELCORE_AUDIT_KEY"),
         )
 
     env_key = os.environ.get("SENTINELCORE_MASTER_KEY")

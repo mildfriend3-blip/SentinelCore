@@ -1,4 +1,4 @@
-# SentinelCore v1.1 Installation, Security Checklist & Reproduction Guide
+# SentinelCore v1.2 Installation, Security Checklist & Reproduction Guide
 
 ## Prerequisites
 - Python 3.10+ with `cryptography` (`pip install -r backend/requirements.txt`)
@@ -31,9 +31,13 @@ Run the full reproducible verification pipeline with one script (see also [docs/
 ```bash
 ./scripts/reproduce.sh
 ```
-This builds `libMirageCC.so`, executes all unit, subprocess crash-injection, remote auth/503/backup-restore (`test_remote_resilience.py` + `scripts/backup_restore_drill.py`), multi-thread/multi-process stress tests (`test_stress_concurrency.py`), Control Center API tests, 100-pair fuzzing, `full` vs `balanced` micro & realistic workload benchmarks, and verifies the Ed25519 manifest (`python3 benchmarks/verify_artifact.py`).
+This builds `libMirageCC.so`, executes all unit, subprocess crash-injection, remote auth/503/backup-restore (`test_remote_resilience.py` + `scripts/backup_restore_drill.py`), HTTP KMS + WORM lock (`test_kms_and_worm.py`), multi-thread/multi-process stress (`test_stress_concurrency.py`), Control Center API tests, LLVM `nsw`/`nuw`/PHI IR semantics (`test_llvm_ir_semantics.py`), 100-pair fuzzing, `full` vs `balanced` micro & realistic workload benchmarks, syncs canonical docs, checks `test_doc_consistency.py`, and verifies the Ed25519 manifest (`python3 benchmarks/verify_artifact.py`).
 
-GitHub Actions (`ubuntu-latest`) additionally installs `radare2` and `z3-solver`, attests all benchmark artifacts with GitHub Sigstore OIDC (`actions/attest-build-provenance@v2`, independently verifiable via `gh attestation verify`), and publishes the CI report & manifest onto GitHub Pages.
+### Independent Verification of CI Sigstore Attestation
+```bash
+gh run download --repo mildfriend3-blip/SentinelCore --name sentinelcore-signed-benchmarks -D /tmp/sc-ci
+gh attestation verify /tmp/sc-ci/benchmarks/latest_results.json --repo mildfriend3-blip/SentinelCore
+```
 
 Running `python3 benchmarks/run_suite.py` refreshes [benchmarks/latest_results.json](../benchmarks/latest_results.json), [benchmarks/latest_results.manifest.json](../benchmarks/latest_results.manifest.json), [dashboard/benchmarks.json](../dashboard/benchmarks.json), and [docs/benchmark-report.md](benchmark-report.md) from one synchronized run.
 

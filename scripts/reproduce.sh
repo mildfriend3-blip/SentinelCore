@@ -1,30 +1,35 @@
 #!/usr/bin/env bash
-# Independent end-to-end reproduction script for SentinelCore v1.1.
+# Independent end-to-end reproduction script for SentinelCore v1.2.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-echo "[1/5] Building MirageCC LLVM plugin..."
+echo "[1/6] Building MirageCC LLVM plugin..."
 make -C mirage-engine
 
-echo "[2/5] Running HalfLifeFS unit, subprocess crash, remote resilience, stress & API tests..."
+echo "[2/6] Running HalfLifeFS unit, crash, resilience, stress, KMS/WORM & API tests..."
 python3 halflife-engine/tests/test_halflife.py
 python3 halflife-engine/tests/test_crash_subprocess.py
 python3 halflife-engine/tests/test_remote_resilience.py
 python3 halflife-engine/tests/test_stress_concurrency.py
+python3 halflife-engine/tests/test_kms_and_worm.py
 python3 backend/test_api.py
 
-echo "[3/5] Running remote checkpoint disaster-recovery drill..."
+echo "[3/6] Running remote checkpoint disaster-recovery drill..."
 python3 scripts/backup_restore_drill.py
 
-echo "[4/5] Running MirageCC 100-pair fuzzing, unit tests, and full benchmark suite..."
+echo "[4/6] Running MirageCC LLVM IR semantics (nsw/nuw/PHI/loops), fuzzing & unit tests..."
+python3 mirage-engine/tests/test_llvm_ir_semantics.py
 python3 mirage-engine/tests/fuzz_equivalence.py
 python3 mirage-engine/tests/test_mirage.py
-python3 benchmarks/run_suite.py > /dev/null
 
-echo "[5/5] Verifying Ed25519 manifest & running end-to-end demo..."
+echo "[5/6] Running canonical benchmark suite & doc consistency sync..."
+python3 benchmarks/run_suite.py > /dev/null
+python3 benchmarks/test_doc_consistency.py
+
+echo "[6/6] Verifying Ed25519 manifest & running end-to-end demo..."
 python3 benchmarks/verify_artifact.py
 python3 scripts/demo.py
 
-echo "SentinelCore v1.1 full reproduction & verification completed successfully."
+echo "SentinelCore v1.2 full reproduction & verification completed successfully."

@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <random>
 #include <set>
 #include <string>
 #include <vector>
@@ -63,6 +64,18 @@ public:
     unsigned opaquePredicates = 0;
     unsigned constantBlinds = 0;
     unsigned skippedHotLoopOps = 0;
+
+    uint64_t buildSeed = 0;
+    if (const char *envSeed = std::getenv("MIRAGE_SEED")) {
+      buildSeed = std::strtoull(envSeed, nullptr, 0);
+    }
+    if (buildSeed == 0) {
+      std::random_device rd;
+      buildSeed = (static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(rd());
+      if (buildSeed == 0) {
+        buildSeed = 0x9E3779B97F4A7C15ULL;
+      }
+    }
 
     std::string profile = "full";
     if (const char *envProf = std::getenv("MIRAGE_PROFILE")) {
@@ -229,14 +242,21 @@ public:
         }
 
         if (!blindTargets.empty()) {
-          uint64_t seedMask = 0x5A3C96E1A55A3C96ULL ^ (static_cast<uint64_t>(fnIndex) * 0x9E3779B97F4A7C15ULL);
+          // Two-share build-seeded XOR blinding; defends against static literal/disasm scanning only,
+          // NOT dynamic tainting or symbolic execution.
+          uint64_t maskA = (buildSeed ^ (static_cast<uint64_t>(fnIndex) * 0x9E3779B97F4A7C15ULL)) | 1ULL;
+          uint64_t maskB = ((buildSeed * 0xBF58476D1CE4E5B9ULL) ^ 0x94D049BB133111EBULL ^ static_cast<uint64_t>(fnIndex)) | 1ULL;
           Type *I64 = Type::getInt64Ty(M.getContext());
           IRBuilder<> AB(&*Entry.begin());
-          AllocaInst *MaskSlot = AB.CreateAlloca(I64, nullptr, "mirage.cmask");
+          AllocaInst *MaskSlotA = AB.CreateAlloca(I64, nullptr, "mirage.cmask_a");
+          AllocaInst *MaskSlotB = AB.CreateAlloca(I64, nullptr, "mirage.cmask_b");
           IRBuilder<> CB(&*FirstNonAllocaIt);
-          CB.CreateAlignedStore(ConstantInt::get(I64, seedMask), MaskSlot, Align(8), /*isVolatile=*/true);
-          Value *Mask64 = CB.CreateAlignedLoad(I64, MaskSlot, Align(8), /*isVolatile=*/true, "mirage.maskv");
-          Value *Mask32 = CB.CreateTrunc(Mask64, Type::getInt32Ty(M.getContext()), "mirage.mask32");
+          CB.CreateAlignedStore(ConstantInt::get(I64, maskA), MaskSlotA, Align(8), /*isVolatile=*/true);
+          CB.CreateAlignedStore(ConstantInt::get(I64, maskB), MaskSlotB, Align(8), /*isVolatile=*/true);
+          Value *MaskA64 = CB.CreateAlignedLoad(I64, MaskSlotA, Align(8), /*isVolatile=*/true, "mirage.maskva");
+          Value *MaskB64 = CB.CreateAlignedLoad(I64, MaskSlotB, Align(8), /*isVolatile=*/true, "mirage.maskvb");
+          Value *MaskA32 = CB.CreateTrunc(MaskA64, Type::getInt32Ty(M.getContext()), "mirage.mask32a");
+          Value *MaskB32 = CB.CreateTrunc(MaskB64, Type::getInt32Ty(M.getContext()), "mirage.mask32b");
 
           std::map<std::pair<unsigned, uint64_t>, Value *> shareCache;
           for (auto &[InstPtr, opIdx] : blindTargets) {
@@ -246,10 +266,13 @@ public:
             auto key = std::make_pair(bw, uval);
             Value *&cached = shareCache[key];
             if (!cached) {
-              uint64_t effMask = (bw == 32) ? (seedMask & 0xFFFFFFFFULL) : seedMask;
-              Constant *ShareConst = ConstantInt::get(CI->getType(), uval ^ effMask);
-              Value *UseMask = (bw == 32) ? Mask32 : Mask64;
-              cached = CB.CreateXor(ShareConst, UseMask, "mirage.blindc");
+              uint64_t effA = (bw == 32) ? (maskA & 0xFFFFFFFFULL) : maskA;
+              uint64_t effB = (bw == 32) ? (maskB & 0xFFFFFFFFULL) : maskB;
+              Constant *ShareConst = ConstantInt::get(CI->getType(), uval ^ effA ^ effB);
+              Value *UseA = (bw == 32) ? MaskA32 : MaskA64;
+              Value *UseB = (bw == 32) ? MaskB32 : MaskB64;
+              Value *Step1 = CB.CreateXor(ShareConst, UseA, "mirage.blind_s1");
+              cached = CB.CreateXor(Step1, UseB, "mirage.blindc");
             }
             InstPtr->setOperand(opIdx, cached);
             constantBlinds++;
@@ -292,7 +315,9 @@ public:
         }
       }
 
-      // Apply MBA identity: a + b == (a ^ b) + ((a & b) << 1)
+      // Apply MBA identity: a + b == (a ^ b) + ((a & b) << 1).
+      // Poison safety: nsw/nuw are intentionally omitted on intermediate shl/add so
+      // bit-slices with MSB set never trigger spurious poison when inputs don't wrap.
       for (BinaryOperator *Add : addOps) {
         if (mbaRewrites >= globalMbaBudget)
           break;
@@ -301,8 +326,8 @@ public:
         Value *C = Add->getOperand(1);
         Value *XorVal = B.CreateXor(A, C, "mirage.xor");
         Value *AndVal = B.CreateAnd(A, C, "mirage.and");
-        Value *Shifted = B.CreateShl(AndVal, ConstantInt::get(Add->getType(), 1), "mirage.shl");
-        Value *Repl = B.CreateAdd(XorVal, Shifted, "mirage.mba_add");
+        Value *Shifted = B.CreateShl(AndVal, ConstantInt::get(Add->getType(), 1), "mirage.shl", /*HasNUW=*/false, /*HasNSW=*/false);
+        Value *Repl = B.CreateAdd(XorVal, Shifted, "mirage.mba_add", /*HasNUW=*/false, /*HasNSW=*/false);
         Add->replaceAllUsesWith(Repl);
         Add->eraseFromParent();
         mbaRewrites++;
@@ -319,7 +344,7 @@ public:
         Value *NotC = B.CreateNot(C, "mirage.notc");
         Value *Lhs = B.CreateAnd(A, NotC, "mirage.and_nc");
         Value *Rhs = B.CreateAnd(NotA, C, "mirage.na_and_c");
-        Value *Repl = B.CreateSub(Lhs, Rhs, "mirage.mba_sub");
+        Value *Repl = B.CreateSub(Lhs, Rhs, "mirage.mba_sub", /*HasNUW=*/false, /*HasNSW=*/false);
         Sub->replaceAllUsesWith(Repl);
         Sub->eraseFromParent();
         mbaRewrites++;

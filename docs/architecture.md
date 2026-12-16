@@ -1,38 +1,35 @@
-# SentinelCore Architecture
+# SentinelCore v0.5 Architecture
 
-SentinelCore unifies two independent security engines behind a single control plane and benchmark suite:
+SentinelCore unifies two independent security engines behind a multi-tenant, RBAC-authenticated control plane:
 
 ```
-                   +-----------------------------------+
-                   |     SentinelCore Control Center   |
-                   |   Dashboard (UI) + REST API       |
-                   +-----------------+-----------------+
-                                     |
-                 +-------------------+-------------------+
-                 |                                       |
-                 v                                       v
+                   +---------------------------------------+
+                   |     SentinelCore Control Center       |
+                   |  Bearer Auth / RBAC / Tenant Isolation |
+                   +-------------------+-------------------+
+                                       |
+                 +---------------------+---------------------+
+                 |                                           |
+                 v                                           v
 +---------------------------------+     +---------------------------------+
 |         HalfLifeFS Engine       |     |         MirageCC Engine         |
 |  - AES-256-GCM per-record DEKs  |     |  - LLVM 21 New Pass Manager     |
-|  - Retention policies & TTL     |     |  - MBA arithmetic rewrites      |
-|  - Legal hold & key destruction |     |  - Algebraic opaque predicates  |
-|  - SHA-256 hash-chained audit   |     |  - IR/binary/latency benchmarks |
+|  - Persistent KeyProvider       |     |  - MBA rewrites (add/sub/xor)   |
+|  - SQLite WAL + secure_delete   |     |  - Algebraic opaque predicates  |
+|  - HMAC chain + outbox sink     |     |  - 24-kernel & opt -O3 evals    |
 +---------------------------------+     +---------------------------------+
 ```
 
 ## 1. HalfLifeFS (`halflife-engine/`)
-- **Encryption**: Every data record gets a random 256-bit Data Encryption Key (DEK) and fresh 96-bit nonce (`AES-256-GCM`). Metadata (`record_id`, `policy_id`) is bound via Additional Authenticated Data (AAD).
-- **Keystore Separation**: Wrapped DEKs are isolated in the `keystore` table separate from ciphertext blobs (`vault/*.bin`).
-- **Cryptographic Erasure**: Expiring or deleting a record overwrites and destroys the wrapped DEK, then executes `verify_deletion()` to prove both key unwrapping and ciphertext decryption fail with `InvalidTag`.
-- **Audit Ledger**: Every lifecycle event is chained via `SHA-256(canonical_json(event) + prev_hash)` to make post-hoc tampering detectable.
+- **Encryption & Key Management**: Every record gets a random 256-bit DEK wrapped by `KeyProvider` (`SENTINELCORE_MASTER_KEY` / HKDF subkeys). Metadata (`record_id`, `policy_id`) is bound via AES-256-GCM AAD.
+- **Cryptographic Erasure**: Destroying a record scrubs `wrap_nonce` and `wrapped_dek` under `PRAGMA secure_delete = ON`, then `verify_deletion()` asserts keystore scrubbing, KEK unwrap failure (`InvalidTag`), and `secure_delete`.
+- **Audit Ledger & Checkpoints**: Events are SHA-256 hash-chained, HMAC-SHA256 signed, and anchored via `CheckpointSink` (`FileCheckpointSink` or `RemoteAppendCheckpointSink`) with `checkpoint_outbox` reconciliation and optional strict fail-closed rollback (`SENTINELCORE_STRICT_CHECKPOINTS=1`).
 
 ## 2. MirageCC (`mirage-engine/`)
 - **LLVM Pass Plugin (`libMirageCC.so`)**: Hooks into `PassBuilder::registerPipelineParsingCallback` (`mirage-cc`) and `registerOptimizerLastEPCallback`.
-- **Transformations**:
-  - Mixed Boolean-Arithmetic (MBA) identities for 2's-complement `add` and `xor` instructions.
-  - Algebraic opaque predicates (`((v * (v + 1)) & 1) == 0`) with volatile-seeded decoy basic blocks.
-- **Verification**: Automated benchmark harness verifies 100% identical runtime output between baseline `-O2` and `-O2 -fpass-plugin=libMirageCC.so`, alongside binary-size, latency, and IR complexity overhead.
+- **Transformations**: Mixed Boolean-Arithmetic identities for `add`, `sub`, and `xor` plus algebraic opaque predicates (`((v * (v + 1)) & 1) == 0`).
+- **Evaluation**: 100-pair randomized equivalence fuzzing (`-O0/-O1/-O2/-O3`), multi-optimization workload benchmarks, disassembly feature analysis, and a 24-kernel corpus evaluated against LLVM `opt -O3` re-simplification and 3 structural classifiers.
 
 ## 3. Control Center (`backend/` + `dashboard/`)
-- **Backend API**: Serves policy management, record creation/reading, legal-hold toggles, live TTL expiry sweeps, deletion verification, MirageCC benchmark triggers, and audit chain integrity checks.
-- **Dashboard**: Interactive web console with a live HalfLifeFS vault demo, cryptographic erasure verifier, audit log explorer, and MirageCC benchmark charts.
+- **Backend API (`v0.5.0`)**: Enforces Bearer token auth, role permissions (`reader`, `operator`, `auditor`, `admin`), strict `org_id` isolation across records, audit metadata, expiry sweeps, and report exports (`JSON`/`CSV`/`Markdown`), plus strict CORS and `413` body limits.
+- **Dashboard (`v0.5`)**: Interactive web console supporting authenticated live backend mode and static WebCrypto preview mode on GitHub Pages.

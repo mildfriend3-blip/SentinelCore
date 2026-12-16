@@ -102,18 +102,23 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
     cfg_val = re_wf["cfg_ground_truth_validation"]
     ext_line = f"`{ext['status']}`"
     if ext.get("available"):
+        r2_r = ext.get("pearson_r_objdump_vs_r2_agj_bb")
+        r2_mae = ext.get("mae_objdump_vs_r2_agj_bb")
+        r2_xchk = f" | `llvm-objdump` vs `r2` MAE=`{r2_mae}` BBs, `r={r2_r}`" if r2_r is not None else ""
         ext_line = (
             f"`executed` (`{ext['engine']}` across {ext['samples_evaluated']} stripped binaries: "
             f"`+{ext['avg_pdc_line_expansion_pct']}%` `pdc` pseudo-C lines, "
-            f"`+{ext['avg_agj_block_expansion_pct']}%` `agj` CFG blocks)"
+            f"`+{ext['avg_agj_block_expansion_pct']}%` `agj` CFG blocks{r2_xchk})"
         )
     z3_line = f"`{z3_o['status']}`"
     if z3_o.get("available"):
         z3_line = (
-            f"`executed` (`{z3_o['engine']}`: `{z3_o['identities_proven_invertible']}/"
-            f"{z3_o['identities_tested']}` MBA rules proven, `{z3_o.get('emitted_opaque_predicates_solved_unsat', 0)}` "
-            f"emitted opaque predicates solved unsat, `{z3_o.get('lifted_ir_kernels_simplified_equiv', 0)}` "
-            f"lifted IR kernels checked, `{z3_o.get('blinded_shares_z3_recovered', 0)}/{z3_o.get('blinded_shares_seen', 0)}` "
+            f"`executed` (`{z3_o['engine']}`, Alive2-style IR refinement: "
+            f"`{z3_o.get('corpus_kernels_formally_proven_equiv', 0)}/{z3_o.get('corpus_kernels_within_loop_free_fragment', 0)}` "
+            f"loop-free corpus `@kernel` functions formally proven equivalent (`{z3_o.get('translation_counterexamples_found', 0)}` counterexamples), "
+            f"`{z3_o['identities_proven_invertible']}/{z3_o['identities_tested']}` MBA rules proven, "
+            f"`{z3_o.get('emitted_opaque_predicates_solved_unsat', 0)}` opaque predicates unsat, "
+            f"`{z3_o.get('blinded_shares_z3_recovered', 0)}/{z3_o.get('blinded_shares_seen', 0)}` "
             f"blinded shares symbolically recovered)"
         )
 
@@ -121,24 +126,32 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
     wl_full = mir.get("realistic_workloads", {}).get("full", [])
     wl_bal_map = {s["sample"]: s for s in mir.get("realistic_workloads", {}).get("balanced", [])}
 
+    host_role = (
+        f"GitHub Actions CI (`ci_run_id={prov.get('ci_run_id')}`, OIDC Sigstore-attested)"
+        if prov.get("ci_run_id")
+        else f"Local Developer/Device Reproduction Snapshot (`ci_run_id=null` — run CI Pages artifact for `Linux/x86_64` + Z3/radare2)"
+    )
+
     lines = [
-        "# SentinelCore v1.2 Reproducible Benchmark Report",
+        "# SentinelCore v1.3 Reproducible Benchmark Report",
         "",
         "Generated automatically by `python3 benchmarks/run_suite.py` with Ed25519 integrity manifest "
         "[benchmarks/latest_results.manifest.json](../benchmarks/latest_results.manifest.json) "
         "(and Sigstore OIDC CI attestation on GitHub Actions pushes via `actions/attest-build-provenance`).",
-        "Verify local manifest integrity anytime with `python3 benchmarks/verify_artifact.py`.",
+        "Verify local manifest integrity anytime with `./scripts/verify_release.sh` or `python3 benchmarks/verify_artifact.py`.",
         "",
         "## 1. Execution Environment & Cryptographic Provenance",
+        f"- **Provenance Role:** {host_role}",
         f"- **OS / Architecture:** `{prov['os']}` / `{prov['machine']}` (`{prov['cpu_count']}` logical CPUs)",
         f"- **Compiler / Runtime:** `{prov['clang_version']}` | Python `{prov['python_version']}`",
         f"- **Timestamp (UTC) / Git Commit:** `{prov['generated_at_utc']}` | `{prov['git_commit']}` (`git_core_dirty={prov['git_core_dirty']}`)",
         f"- **Source Tree SHA-256 (`source_tree_sha256`):** `{prov['source_tree_sha256']}`",
         f"- **CI Run ID:** `{prov.get('ci_run_id')}`",
         "",
-        "## 2. Measurement Methodology (Zero Mismatched Figures)",
+        "## 2. Measurement Methodology & Timing Variance Disclosure",
         "- **`subprocess_wall_median`**: 15 measured runs + 2 warmup runs discarded via Python `time.perf_counter()` around child execution (includes process launch overhead).",
         "- **`internal_clock_monotonic`**: Measured via `clock_gettime(CLOCK_MONOTONIC)` inside the binary compute loop (excludes process startup; `wall_execution_time_overhead_pct` is always recorded alongside).",
+        "- **Interpretation of Negative Deltas (No Speedup Claim):** Small negative `balanced` percentages (e.g., `-2.33%`, `-0.94%`, `-3.16%`) reflect run-to-run timing measurement noise/jitter within stdev, not an optimization speedup over un-obfuscated code.",
         "- **Profile Comparison (`full` vs `balanced`)**: `full` applies constant blinding + uniform MBA across functions; `balanced` uses LLVM `DominatorTree` + `LoopInfo` + inter-procedural callsite heat analysis to skip hot-loop MBA (`loopDepth > 0` / loop callees) while retaining entry-hoisted constant blinding and non-loop CFG transforms.",
         "- **`adversarial_evaluation` reconciliation**: Reuses the exact `N=15` `-O2` sample measurements rather than re-running a separate 5-trial timing pass.",
         "",

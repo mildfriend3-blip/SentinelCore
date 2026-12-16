@@ -1,4 +1,4 @@
-"""Compatibility wrapper forwarding to scripts/demo.py (v1.2)."""
+"""Compatibility wrapper forwarding to scripts/demo.py (v1.3)."""
 
 from demo import main
 

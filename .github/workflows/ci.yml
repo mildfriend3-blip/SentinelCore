@@ -55,9 +55,10 @@ jobs:
           cd mirage-engine
           make
 
-      - name: Run MirageCC IR semantics, fuzz, RE workflow, signed benchmarks & verification
+      - name: Run MirageCC IR semantics, formal Z3 validation, fuzz, RE workflow, signed benchmarks & verification
         run: |
           python3 mirage-engine/tests/test_llvm_ir_semantics.py
+          python3 mirage-engine/tests/test_llvm_formal_translation.py
           python3 mirage-engine/tests/fuzz_equivalence.py
           python3 mirage-engine/tests/test_mirage.py
           python3 benchmarks/run_suite.py >/dev/null

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Independent end-to-end reproduction script for SentinelCore v1.2.
+# Independent end-to-end reproduction script for SentinelCore v1.3.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,8 +19,9 @@ python3 backend/test_api.py
 echo "[3/6] Running remote checkpoint disaster-recovery drill..."
 python3 scripts/backup_restore_drill.py
 
-echo "[4/6] Running MirageCC LLVM IR semantics (nsw/nuw/PHI/loops), fuzzing & unit tests..."
+echo "[4/6] Running MirageCC LLVM IR semantics, formal translation validation, fuzzing & unit tests..."
 python3 mirage-engine/tests/test_llvm_ir_semantics.py
+python3 mirage-engine/tests/test_llvm_formal_translation.py
 python3 mirage-engine/tests/fuzz_equivalence.py
 python3 mirage-engine/tests/test_mirage.py
 
@@ -32,4 +33,4 @@ echo "[6/6] Verifying Ed25519 manifest & running end-to-end demo..."
 python3 benchmarks/verify_artifact.py
 python3 scripts/demo.py
 
-echo "SentinelCore v1.2 full reproduction & verification completed successfully."
+echo "SentinelCore v1.3 full reproduction & verification completed successfully."

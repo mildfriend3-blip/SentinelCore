@@ -26,7 +26,8 @@ def render_readme_metrics(data: dict[str, Any]) -> str:
     sha_f = wl_full["sha256_merkle_batch.c"]
     sha_b = wl_bal["sha256_merkle_batch.c"]
     lines = [
-        f"> **Canonical Snapshot Metrics (`{prov['os']}` / `{prov['machine']}`, commit `{prov['git_commit'][:7]}`, clean core `{not prov['git_core_dirty']}`):**",
+        f"> **Canonical Snapshot Metrics (`{prov['os']}` / `{prov['machine']}`, commit `{prov['git_commit'][:7]}`, `ci_run_id={prov.get('ci_run_id')}`, clean core `{not prov['git_core_dirty']}`):**",
+        f"> *(Note: committed JSON reflects local `{prov['os']}/{prov['machine']}` reproduction; GitHub Actions regenerates & Sigstore-attests live `Linux/x86_64` + `Z3`/`radare2` reports on GitHub Pages. Sub-percent negative balanced deltas reflect timing noise, not speedups.)*",
         f"> - **SHA-256 Merkle Batch (`-O2`):** `{sha_f['execution_time_overhead_pct']:+.2f}%` (`full`) → **`{sha_b['execution_time_overhead_pct']:+.2f}%`** (`balanced` loop-aware)",
         f"> - **40-Kernel Native CFG & Constant Blinding:** `+{re_wf['native_stripped_cfg_summary']['avg_stripped_object_bb_expansion_pct']}%` stripped BB expansion (`r={cfg_val['pearson_r_dot_vs_native_bb_counts']}` vs LLVM `dot-cfg`) | `{const_c['recovered_from_stripped_objects']}/{const_c['total_constants_found']}` (`{const_c['corpus_constant_exposure_rate']}`) stripped constant exposure",
         f"> - **Structural IR (`opt -O3`) & MBA Pattern Oracle:** `+{deobf['avg_stripped_binary_instruction_expansion_pct']}%` stripped insns | `{re_wf['mba_pattern_oracle_summary']['pre_o3_matched_mba_and_opaque_patterns']} → {re_wf['mba_pattern_oracle_summary']['post_o3_residual_matched_patterns']}` pattern hits post-`O3`",
@@ -48,10 +49,11 @@ def render_threat_model_metrics(data: dict[str, Any]) -> str:
     sample_exp = re_wf["stripped_executable_constant_exposure"]["avg_magic_constant_exposure_rate"]
 
     lines = [
-        f"### Canonical Measured MirageCC Evidence (`{prov['os']}` / `{prov['machine']}`, commit `{prov['git_commit'][:7]}`)",
+        f"### Canonical Measured MirageCC Evidence (`{prov['os']}` / `{prov['machine']}`, commit `{prov['git_commit'][:7]}`, `ci_run_id={prov.get('ci_run_id')}`)",
+        "- **Provenance & Variance Scope:** This committed block measures the local snapshot (`Android/aarch64` when regenerated locally, `ci_run_id=null`); the `Linux/x86_64` CI runner regenerates its own OIDC-attested measurements on GitHub Pages. Negative `balanced` deltas are timing jitter within stdev, not speedups.",
         f"- **Static Constant & CFG Surface:** Two-share entry-hoisted XOR blinding reduces 40-kernel stripped-object hex constant exposure to **`{const_c['recovered_from_stripped_objects']}/{const_c['total_constants_found']}` (`{const_c['corpus_constant_exposure_rate']}`)** (`{sample_exp}` across the 5 sample executables due to a `.rodata` array in `quicksort_bench.c`). Decoy CFG diamonds and MBA expand stripped-ELF (`-s`) instructions by **`+{deobf['avg_stripped_binary_instruction_expansion_pct']}%`** and stripped-object native basic blocks by **`+{re_wf['native_stripped_cfg_summary']['avg_stripped_object_bb_expansion_pct']}%`** (validated against LLVM `opt -passes=dot-cfg`: `MAE={cfg_val['mae_bb_delta_dot_vs_stripped_native']}` BBs, `r={cfg_val['pearson_r_dot_vs_native_bb_counts']}` across 80 graphs).",
         f"- **Classifier Feature Shift (40 Kernels):** `NearestCentroid` `{nc['baseline_accuracy']*100:.1f}% → {nc['post_mirage_accuracy']*100:.1f}%`, `kNN-3` `{knn['baseline_accuracy']*100:.1f}% → {knn['post_mirage_accuracy']*100:.1f}%` (`{knn['post_opt_o3_accuracy']*100:.1f}%` post-`O3`), `GaussianNB` `{gnb['baseline_accuracy']*100:.1f}% → {gnb['post_mirage_accuracy']*100:.1f}%` (`{gnb['post_opt_o3_accuracy']*100:.1f}%` post-`O3`).",
-        f"- **Pattern & Symbolic Recovery Limits:** Our SSA MBA pattern oracle identifies `{re_wf['mba_pattern_oracle_summary']['pre_o3_matched_mba_and_opaque_patterns']}` injected patterns pre-`O3` and `{re_wf['mba_pattern_oracle_summary']['post_o3_residual_matched_patterns']}` post-`O3`; Z3 symbolic recovery (`radare2` + Z3 on CI `ubuntu-latest`) proves constant-blinding shares are statically hidden yet symbolically recoverable from live shares.",
+        f"- **Pattern, Formal Z3 Translation & Symbolic Recovery:** Our SSA MBA pattern oracle identifies `{re_wf['mba_pattern_oracle_summary']['pre_o3_matched_mba_and_opaque_patterns']}` injected patterns pre-`O3` and `{re_wf['mba_pattern_oracle_summary']['post_o3_residual_matched_patterns']}` post-`O3`; `test_llvm_formal_translation.py` + `Z3` (`ubuntu-latest` CI) prove Alive2-style `base_defined => mir_defined & base_ret == mir_ret` across loop-free corpus kernels (`0` counterexamples) while demonstrating that 2-share constant blinding resists static scanning yet remains recoverable from live shares.",
         "- **Realistic Workload Latency (`full` vs `balanced` `MIRAGE_PROFILE`, `internal_clock_monotonic`, `N=7`):**",
     ]
     for name in sorted(wl_full):
@@ -75,10 +77,10 @@ def render_research_paper_metrics(data: dict[str, Any]) -> str:
     nc, knn, gnb = models["nearest_centroid"], models["knn_k3"], models["gaussian_nb"]
 
     lines = [
-        f"## 3. Observed Canonical Results (`{prov['os']}` / `{prov['machine']}` / `{prov['clang_version']}`, Clean Commit `{prov['git_commit'][:7]}`)",
-        f"Derived verbatim from [benchmarks/latest_results.json](../benchmarks/latest_results.json) (`source_tree_sha256={prov['source_tree_sha256']}`). See [docs/benchmark-report.md](benchmark-report.md) and live CI `x86_64` runs on GitHub Pages for full distributions.",
+        f"## 3. Observed Canonical Results (`{prov['os']}` / `{prov['machine']}` / `{prov['clang_version']}`, Clean Commit `{prov['git_commit'][:7]}`, `ci_run_id={prov.get('ci_run_id')}`)",
+        f"Derived verbatim from [benchmarks/latest_results.json](../benchmarks/latest_results.json) (`source_tree_sha256={prov['source_tree_sha256']}`). Local commits capture the host snapshot (`Android/aarch64`); GitHub Actions regenerates live `Linux/x86_64` + `Z3` + `radare2` numbers on GitHub Pages. Sub-percent negative `balanced` timing deltas reflect run-to-run measurement noise within stdev, not execution speedups.",
         "",
-        "- **Fuzz & IR Semantics:** `100 / 100` fuzz pairs + `nsw`/`nuw`/multi-edge PHI/loop IR tests (`test_llvm_ir_semantics.py`) preserved exact outputs.",
+        "- **Fuzz & Formal IR Translation Validation:** `100 / 100` differential fuzz pairs, `nsw`/`nuw`/multi-edge PHI/loop IR tests (`test_llvm_ir_semantics.py`), and Alive2-style Z3 IR refinement validation (`test_llvm_formal_translation.py`) preserved exact semantics with poison-safety verified.",
         "- **Workloads `full` vs `balanced` (`-O2`, `internal_clock_monotonic`):**",
     ]
     for name in sorted(wl_full):

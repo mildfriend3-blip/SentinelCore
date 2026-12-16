@@ -1,18 +1,26 @@
-"""External HTTP Key Management Service (KMS) client & reference server for HalfLifeFS."""
+"""External KMS clients (TLS HTTP reference daemon & HashiCorp Vault Transit) for HalfLifeFS."""
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import hmac
 import json
+import ssl
 import threading
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 from cryptography.exceptions import InvalidTag
 
+from core.tls_transport import (
+    build_client_ssl_context,
+    build_server_ssl_context,
+    validate_endpoint_url,
+)
 from encryption.crypto import KEY_SIZE_BYTES, decrypt_bytes, encrypt_bytes, generate_key
 from encryption.key_provider import KeyProvider, KeyProviderInfo, _parse_key_material
 
@@ -51,8 +59,11 @@ class ReferenceKmsStore:
 def start_reference_kms_server(
     auth_token: str,
     kek: bytes | None = None,
+    tls_cert: str | Path | None = None,
+    tls_key: str | Path | None = None,
+    client_ca: str | Path | None = None,
 ) -> tuple[ThreadingHTTPServer, ReferenceKmsStore, threading.Thread]:
-    """Start an isolated loopback reference KMS HTTP server."""
+    """Start an isolated loopback reference KMS server (supports HTTP, HTTPS, and mTLS)."""
     store = ReferenceKmsStore(kek=kek)
 
     class Handler(BaseHTTPRequestHandler):
@@ -60,11 +71,13 @@ def start_reference_kms_server(
             pass
 
         def _authed(self) -> bool:
+            vault_tok = self.headers.get("X-Vault-Token", "").strip()
             header = self.headers.get("Authorization", "")
-            if not header.startswith("Bearer "):
-                self._send(401, {"error": "Unauthorized KMS call"})
-                return False
-            token = header[len("Bearer "):].strip()
+            token = ""
+            if vault_tok:
+                token = vault_tok
+            elif header.startswith("Bearer "):
+                token = header[len("Bearer "):].strip()
             if not token or not hmac.compare_digest(token, auth_token):
                 self._send(401, {"error": "Unauthorized KMS call"})
                 return False
@@ -107,6 +120,21 @@ def start_reference_kms_server(
                 elif path == "/v1/revoke":
                     store.revoke()
                     self._send(200, {"revoked": True})
+                elif path.startswith("/v1/transit/encrypt/"):
+                    dek = base64.b64decode(body["plaintext"])
+                    aad = base64.b64decode(body["context"]) if body.get("context") else b""
+                    nonce, wrapped = store.wrap(dek, aad)
+                    token_blob = base64.b64encode(nonce + wrapped).decode("ascii")
+                    self._send(200, {"data": {"ciphertext": f"vault:v1:{token_blob}"}})
+                elif path.startswith("/v1/transit/decrypt/"):
+                    ct = str(body["ciphertext"])
+                    if not ct.startswith("vault:v1:"):
+                        raise ValueError("Invalid Vault ciphertext envelope")
+                    raw = base64.b64decode(ct[len("vault:v1:"):])
+                    nonce, wrapped = raw[:12], raw[12:]
+                    aad = base64.b64decode(body["context"]) if body.get("context") else b""
+                    dek = store.unwrap(nonce, wrapped, aad)
+                    self._send(200, {"data": {"plaintext": base64.b64encode(dek).decode("ascii")}})
                 else:
                     self._send(404, {"error": "Unknown KMS route"})
             except KmsOperationError as exc:
@@ -115,32 +143,45 @@ def start_reference_kms_server(
                 self._send(400, {"error": f"KMS unwrap/input rejected: {type(exc).__name__}"})
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    if tls_cert and tls_key:
+        ctx = build_server_ssl_context(tls_cert, tls_key, client_ca_file=client_ca)
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
     return srv, store, thread
 
 
-class HttpKmsKeyProvider(KeyProvider):
-    """KeyProvider delegating all KEK wrap/unwrap RPCs to an external HTTP KMS daemon."""
+class _BaseRemoteKmsProvider(KeyProvider):
+    """Shared TLS-enforced HTTP client & local audit key handling for external KMS providers."""
+
+    provider_name = "external-http-kms"
 
     def __init__(
         self,
         kms_url: str,
-        auth_token: str,
         audit_key: bytes | None = None,
         audit_key_hex: str | None = None,
         timeout: float = 5.0,
+        ca_file: str | Path | None = None,
+        client_cert: str | Path | None = None,
+        client_key: str | Path | None = None,
+        ssl_context: ssl.SSLContext | None = None,
+        require_tls: bool = False,
     ) -> None:
-        self.kms_url = kms_url.rstrip("/")
-        self._auth_token = auth_token
+        self.kms_url = validate_endpoint_url(kms_url, allow_loopback_http=not require_tls)
         self._timeout = timeout
+        self._ssl_context = ssl_context or (
+            build_client_ssl_context(ca_file=ca_file, client_cert=client_cert, client_key=client_key)
+            if self.kms_url.startswith("https://")
+            else None
+        )
         if audit_key is not None:
             self._audit_key = audit_key
         elif audit_key_hex:
             self._audit_key = _parse_key_material(audit_key_hex)
         else:
             self._audit_key = generate_key()
-        self.info = KeyProviderInfo("external-http-kms", self.kms_url, co_located_with_db=False)
+        self.info = KeyProviderInfo(self.provider_name, self.kms_url, co_located_with_db=False)
         # Deliberately omit _master_key so HalfLifeEngine holds zero local KEK material.
 
     @property
@@ -151,18 +192,15 @@ class HttpKmsKeyProvider(KeyProvider):
     def audit_signing_key(self) -> bytes:
         return self._audit_key
 
-    def _post(self, route: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def _post_json(self, route: str, payload: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
         req = urllib.request.Request(
             f"{self.kms_url}{route}",
             data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self._auth_token}",
-            },
+            headers={"Content-Type": "application/json", **headers},
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+            with urllib.request.urlopen(req, timeout=self._timeout, context=self._ssl_context) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as err:
             raw = err.read().decode("utf-8", errors="replace")
@@ -172,13 +210,46 @@ class HttpKmsKeyProvider(KeyProvider):
                 raise KmsOperationError(f"KMS denied ({code}): {raw}") from None
             raise ValueError(f"KMS rejected payload ({code}): {raw}") from None
 
+
+class HttpKmsKeyProvider(_BaseRemoteKmsProvider):
+    """KeyProvider delegating all KEK wrap/unwrap RPCs to an external TLS/HTTP KMS daemon."""
+
+    provider_name = "external-http-kms"
+
+    def __init__(
+        self,
+        kms_url: str,
+        auth_token: str,
+        audit_key: bytes | None = None,
+        audit_key_hex: str | None = None,
+        timeout: float = 5.0,
+        ca_file: str | Path | None = None,
+        client_cert: str | Path | None = None,
+        client_key: str | Path | None = None,
+        ssl_context: ssl.SSLContext | None = None,
+        require_tls: bool = False,
+    ) -> None:
+        self._auth_token = auth_token
+        super().__init__(
+            kms_url=kms_url,
+            audit_key=audit_key,
+            audit_key_hex=audit_key_hex,
+            timeout=timeout,
+            ca_file=ca_file,
+            client_cert=client_cert,
+            client_key=client_key,
+            ssl_context=ssl_context,
+            require_tls=require_tls,
+        )
+
     def wrap_dek(self, dek: bytes, aad: bytes) -> tuple[bytes, bytes]:
-        res = self._post(
+        res = self._post_json(
             "/v1/wrap",
             {
                 "dek_b64": base64.b64encode(dek).decode("ascii"),
                 "aad_b64": base64.b64encode(aad).decode("ascii"),
             },
+            headers={"Authorization": f"Bearer {self._auth_token}"},
         )
         return (
             base64.b64decode(res["wrap_nonce_b64"]),
@@ -186,12 +257,86 @@ class HttpKmsKeyProvider(KeyProvider):
         )
 
     def unwrap_dek(self, wrap_nonce: bytes, wrapped_dek: bytes, aad: bytes) -> bytes:
-        res = self._post(
+        res = self._post_json(
             "/v1/unwrap",
             {
                 "wrap_nonce_b64": base64.b64encode(wrap_nonce).decode("ascii"),
                 "wrapped_dek_b64": base64.b64encode(wrapped_dek).decode("ascii"),
                 "aad_b64": base64.b64encode(aad).decode("ascii"),
             },
+            headers={"Authorization": f"Bearer {self._auth_token}"},
         )
         return base64.b64decode(res["dek_b64"])
+
+
+class VaultTransitKeyProvider(_BaseRemoteKmsProvider):
+    """HashiCorp Vault Transit secrets engine KeyProvider (encrypt/decrypt with AAD context)."""
+
+    provider_name = "vault-transit-kms"
+
+    def __init__(
+        self,
+        vault_addr: str,
+        vault_token: str,
+        key_name: str = "halflifefs-kek",
+        mount_point: str = "transit",
+        namespace: str | None = None,
+        audit_key: bytes | None = None,
+        audit_key_hex: str | None = None,
+        timeout: float = 5.0,
+        ca_file: str | Path | None = None,
+        client_cert: str | Path | None = None,
+        client_key: str | Path | None = None,
+        ssl_context: ssl.SSLContext | None = None,
+        require_tls: bool = True,
+    ) -> None:
+        self._vault_token = vault_token
+        self.key_name = key_name
+        self.mount_point = mount_point.strip("/")
+        self.namespace = namespace
+        super().__init__(
+            kms_url=vault_addr,
+            audit_key=audit_key,
+            audit_key_hex=audit_key_hex,
+            timeout=timeout,
+            ca_file=ca_file,
+            client_cert=client_cert,
+            client_key=client_key,
+            ssl_context=ssl_context,
+            require_tls=require_tls,
+        )
+        self.info = KeyProviderInfo(
+            self.provider_name,
+            f"{self.kms_url}/v1/{self.mount_point}/keys/{self.key_name}",
+            co_located_with_db=False,
+        )
+
+    def _vault_headers(self) -> dict[str, str]:
+        hdrs = {"X-Vault-Token": self._vault_token}
+        if self.namespace:
+            hdrs["X-Vault-Namespace"] = self.namespace
+        return hdrs
+
+    def wrap_dek(self, dek: bytes, aad: bytes) -> tuple[bytes, bytes]:
+        res = self._post_json(
+            f"/v1/{self.mount_point}/encrypt/{self.key_name}",
+            {
+                "plaintext": base64.b64encode(dek).decode("ascii"),
+                "context": base64.b64encode(aad).decode("ascii"),
+            },
+            headers=self._vault_headers(),
+        )
+        ciphertext_token = res["data"]["ciphertext"].encode("utf-8")
+        nonce_digest = hashlib.sha256(ciphertext_token).digest()[:12]
+        return nonce_digest, ciphertext_token
+
+    def unwrap_dek(self, wrap_nonce: bytes, wrapped_dek: bytes, aad: bytes) -> bytes:
+        res = self._post_json(
+            f"/v1/{self.mount_point}/decrypt/{self.key_name}",
+            {
+                "ciphertext": wrapped_dek.decode("utf-8"),
+                "context": base64.b64encode(aad).decode("ascii"),
+            },
+            headers=self._vault_headers(),
+        )
+        return base64.b64decode(res["data"]["plaintext"])

@@ -17,6 +17,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from llvm_z3_validator import extract_ir_function, verify_function_translation
+
 MIRAGE_DIR = Path(__file__).resolve().parents[1]
 PLUGIN_PATH = MIRAGE_DIR / "libMirageCC.so"
 SAMPLES_DIR = MIRAGE_DIR / "benchmarks" / "samples"
@@ -438,9 +440,12 @@ def _run_z3_smt_mba_probe(ir_pairs: list[tuple[str, str, str]]) -> dict[str, Any
             proven += 1
         proofs[name] = "unsat_no_counterexample" if res == z3.unsat else str(res)
 
-    # Also inspect actual compiled IR opaque predicates, symbolic blinding share recovery, and @kernel IR
+    # Also check Alive2-style baseline-vs-Mirage IR refinement, emitted opaque predicates, & share recovery
     emitted_opaque_predicates_proven_dead = 0
     lifted_kernels_equiv_proven = 0
+    formal_fragment_tested = 0
+    formal_equiv_proven = 0
+    formal_counterexamples = 0
     blinded_constants_seen = 0
     blinded_constants_z3_recovered = 0
     store_re = re.compile(r"store volatile i64 (-?\d+), ptr %(mirage\.cmask_[ab])")
@@ -467,9 +472,20 @@ def _run_z3_smt_mba_probe(ir_pairs: list[tuple[str, str, str]]) -> dict[str, Any
                 if s_rec.check() == z3.sat:
                     blinded_constants_z3_recovered += 1
 
-        bk = _extract_ir_function(base_ir, "@kernel")
-        if bk:
-            lifted = _z3_lift_single_bb_expr(bk, z3)
+        bk = extract_ir_function(base_ir, "@kernel")
+        mk = extract_ir_function(mir_ir, "@kernel")
+        if bk and mk:
+            tv = verify_function_translation(bk, mk, z3)
+            if tv["status"] != "unsupported_ir":
+                formal_fragment_tested += 1
+                if tv["proven"]:
+                    formal_equiv_proven += 1
+                else:
+                    formal_counterexamples += 1
+
+        bk_old = _extract_ir_function(base_ir, "@kernel")
+        if bk_old:
+            lifted = _z3_lift_single_bb_expr(bk_old, z3)
             if lifted is not None:
                 expr, _env = lifted
                 s2 = z3.Solver()
@@ -481,9 +497,13 @@ def _run_z3_smt_mba_probe(ir_pairs: list[tuple[str, str, str]]) -> dict[str, Any
         "engine": f"z3 {z3.get_version_string()}",
         "available": True,
         "status": "executed",
+        "translation_validation_mode": "alive2-style-z3-bitvec-refinement",
         "identities_proven_invertible": proven,
         "identities_tested": len(checks),
         "emitted_opaque_predicates_solved_unsat": emitted_opaque_predicates_proven_dead,
+        "corpus_kernels_within_loop_free_fragment": formal_fragment_tested,
+        "corpus_kernels_formally_proven_equiv": formal_equiv_proven,
+        "translation_counterexamples_found": formal_counterexamples,
         "lifted_ir_kernels_simplified_equiv": lifted_kernels_equiv_proven,
         "blinded_shares_seen": blinded_constants_seen,
         "blinded_shares_z3_recovered": blinded_constants_z3_recovered,
@@ -549,6 +569,7 @@ def evaluate_re_workflows() -> dict[str, Any]:
     dot_vs_native_rows: list[dict[str, Any]] = []
     sample_re_rows: list[dict[str, Any]] = []
     ext_decompiler_reports: list[dict[str, Any]] = []
+    corpus_r2_cross_check: list[dict[str, Any]] = []
     ext_probe_meta: dict[str, Any] = {"engine": "radare2/rizin", "available": False, "status": "not_installed_on_host"}
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -648,6 +669,51 @@ def evaluate_re_workflows() -> dict[str, Any]:
                     "constant_exposure": const_info,
                 }
             )
+            if de_probe.get("available"):
+                corpus_r2_cross_check.append(
+                    {
+                        "binary": src.name,
+                        "objdump_baseline_bb": b_cfg["basic_blocks"],
+                        "objdump_mirage_bb": m_cfg["basic_blocks"],
+                        "r2_baseline_bb": de_probe["baseline"]["main_agj_blocks"],
+                        "r2_mirage_bb": de_probe["mirage"]["main_agj_blocks"],
+                    }
+                )
+
+        r2_bin = shutil.which("r2") or shutil.which("rizin")
+        if r2_bin:
+            # Independent disassembly cross-validation: compare llvm-objdump vs radare2 on stripped .o files
+            for c_src in sorted(CORPUS_DIR.glob("*.c"))[::4]:
+                b_o = tmp_dir / f"{c_src.stem}_base.o"
+                m_o = tmp_dir / f"{c_src.stem}_mir.o"
+                b_native = analyze_stripped_native_cfg(b_o)
+                m_native = analyze_stripped_native_cfg(m_o)
+                r2_obj_bbs: dict[str, int] = {}
+                for lbl, objp in (("base", b_o), ("mir", m_o)):
+                    afl = subprocess.run(
+                        [r2_bin, "-q", "-e", "scr.color=0", "-c", "aaa; aflj", str(objp)],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    funcs = json.loads(afl.stdout) if afl.stdout.strip().startswith("[") else []
+                    r2_obj_bbs[lbl] = sum(int(f.get("nbbs", 0)) for f in funcs if isinstance(f, dict))
+                corpus_r2_cross_check.append(
+                    {
+                        "binary": f"corpus/{c_src.name}",
+                        "objdump_baseline_bb": b_native["basic_blocks"],
+                        "objdump_mirage_bb": m_native["basic_blocks"],
+                        "r2_baseline_bb": r2_obj_bbs["base"],
+                        "r2_mirage_bb": r2_obj_bbs["mir"],
+                    }
+                )
+                b_exe = tmp_dir / f"{c_src.stem}_r2b"
+                m_exe = tmp_dir / f"{c_src.stem}_r2m"
+                subprocess.run(["clang", "-O2", "-s", str(c_src), "-o", str(b_exe)], check=True)
+                subprocess.run(["clang", "-O2", "-s", f"-fpass-plugin={PLUGIN_PATH}", str(c_src), "-o", str(m_exe)], check=True)
+                r2_p = _probe_external_decompiler_sample(b_exe, m_exe)
+                if r2_p.get("available"):
+                    ext_decompiler_reports.append({"sample": f"corpus/{c_src.name}", **r2_p})
 
     n_k = max(len(corpus_cfg_rows), 1)
     avg_bb_exp = round(sum(r["native_bb_expansion_pct"] for r in corpus_cfg_rows) / n_k, 2)
@@ -666,6 +732,13 @@ def evaluate_re_workflows() -> dict[str, Any]:
     )
 
     if ext_decompiler_reports:
+        obj_bbs = [float(r["objdump_baseline_bb"]) for r in corpus_r2_cross_check] + [
+            float(r["objdump_mirage_bb"]) for r in corpus_r2_cross_check
+        ]
+        r2_bbs = [float(r["r2_baseline_bb"]) for r in corpus_r2_cross_check] + [
+            float(r["r2_mirage_bb"]) for r in corpus_r2_cross_check
+        ]
+        r2_mae = round(sum(abs(o - rv) for o, rv in zip(obj_bbs, r2_bbs)) / max(len(obj_bbs), 1), 3)
         ext_summary: dict[str, Any] = {
             **ext_probe_meta,
             "samples_evaluated": len(ext_decompiler_reports),
@@ -675,6 +748,8 @@ def evaluate_re_workflows() -> dict[str, Any]:
             "avg_agj_block_expansion_pct": round(
                 sum(r["agj_block_expansion_pct"] for r in ext_decompiler_reports) / len(ext_decompiler_reports), 2
             ),
+            "mae_objdump_vs_r2_agj_bb": r2_mae,
+            "pearson_r_objdump_vs_r2_agj_bb": _pearson_r(obj_bbs, r2_bbs),
             "samples": ext_decompiler_reports,
         }
     else:
@@ -698,7 +773,7 @@ def evaluate_re_workflows() -> dict[str, Any]:
     )
 
     return {
-        "evaluation": "MirageCC v1.1 Reverse-Engineering Workflow & De-obfuscation Oracle",
+        "evaluation": "MirageCC v1.3 Reverse-Engineering Workflow & De-obfuscation Oracle",
         "corpus_size": len(corpus_cfg_rows),
         "native_stripped_cfg_summary": {
             "avg_stripped_object_bb_expansion_pct": avg_bb_exp,

@@ -82,6 +82,23 @@ def resolve_key_provider(base_dir: Path, explicit_master_key: bytes | None = Non
             KeyProviderInfo("explicit-memory", "in-memory", co_located_with_db=False),
         )
 
+    vault_addr = os.environ.get("SENTINELCORE_VAULT_ADDR") or os.environ.get("VAULT_ADDR")
+    vault_token = os.environ.get("SENTINELCORE_VAULT_TOKEN") or os.environ.get("VAULT_TOKEN")
+    if vault_addr and vault_token:
+        from encryption.kms import VaultTransitKeyProvider
+
+        return VaultTransitKeyProvider(
+            vault_addr=vault_addr,
+            vault_token=vault_token,
+            key_name=os.environ.get("SENTINELCORE_VAULT_KEY", "halflifefs-kek"),
+            mount_point=os.environ.get("SENTINELCORE_VAULT_MOUNT", "transit"),
+            namespace=os.environ.get("VAULT_NAMESPACE"),
+            audit_key_hex=os.environ.get("SENTINELCORE_AUDIT_KEY"),
+            ca_file=os.environ.get("SENTINELCORE_KMS_CA") or os.environ.get("VAULT_CACERT"),
+            client_cert=os.environ.get("VAULT_CLIENT_CERT"),
+            client_key=os.environ.get("VAULT_CLIENT_KEY"),
+        )
+
     kms_url = os.environ.get("SENTINELCORE_KMS_URL")
     if kms_url:
         from encryption.kms import HttpKmsKeyProvider
@@ -90,6 +107,10 @@ def resolve_key_provider(base_dir: Path, explicit_master_key: bytes | None = Non
             kms_url=kms_url,
             auth_token=os.environ.get("SENTINELCORE_KMS_TOKEN", ""),
             audit_key_hex=os.environ.get("SENTINELCORE_AUDIT_KEY"),
+            ca_file=os.environ.get("SENTINELCORE_KMS_CA"),
+            client_cert=os.environ.get("SENTINELCORE_KMS_CLIENT_CERT"),
+            client_key=os.environ.get("SENTINELCORE_KMS_CLIENT_KEY"),
+            require_tls=os.environ.get("SENTINELCORE_REQUIRE_TLS") == "1",
         )
 
     env_key = os.environ.get("SENTINELCORE_MASTER_KEY")

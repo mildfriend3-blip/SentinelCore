@@ -9,11 +9,14 @@ import os
 import sqlite3
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
 from core.fs_utils import fsync_dir
+from core.tls_transport import build_server_ssl_context
 
 
 class IdempotentCheckpointStore:
@@ -203,8 +206,11 @@ def start_reference_checkpoint_server(
     backup_dir: str | Path | None = None,
     max_body_bytes: int = 65536,
     worm_retention_seconds: int = 0,
+    tls_cert: str | Path | None = None,
+    tls_key: str | Path | None = None,
+    client_ca: str | Path | None = None,
 ) -> tuple[ThreadingHTTPServer, IdempotentCheckpointStore, threading.Thread]:
-    """Start a persistent append-only HTTP checkpoint server on an ephemeral localhost port."""
+    """Start a persistent append-only HTTP/HTTPS reference checkpoint server on loopback."""
     store = IdempotentCheckpointStore(db_path=db_path, worm_retention_seconds=worm_retention_seconds)
     resolved_backup_dir = Path(backup_dir).resolve() if backup_dir else None
 
@@ -290,6 +296,125 @@ def start_reference_checkpoint_server(
             self._send(code, resp)
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    if tls_cert and tls_key:
+        ctx = build_server_ssl_context(tls_cert, tls_key, client_ca_file=client_ca)
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread.start()
+    return srv, store, thread
+
+
+def start_reference_s3_object_lock_server(
+    bucket: str,
+    access_key: str,
+    secret_key: str,
+    db_path: str | Path = ":memory:",
+    tls_cert: str | Path | None = None,
+    tls_key: str | Path | None = None,
+    client_ca: str | Path | None = None,
+) -> tuple[ThreadingHTTPServer, IdempotentCheckpointStore, threading.Thread]:
+    """Start a loopback S3 Object Lock WORM contract server (COMPLIANCE/GOVERNANCE + SigV4 check)."""
+    store = IdempotentCheckpointStore(db_path=db_path, worm_retention_seconds=86400)
+    bucket_name = bucket.strip("/")
+    key_index: dict[str, dict[str, str]] = {}
+    lock = threading.Lock()
+
+    class S3Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            pass
+
+        def _authed(self) -> bool:
+            auth = self.headers.get("Authorization", "")
+            if not auth.startswith("AWS4-HMAC-SHA256 "):
+                self._send_xml(403, "<Error><Code>AccessDenied</Code></Error>")
+                return False
+            if f"Credential={access_key}/" not in auth:
+                self._send_xml(403, "<Error><Code>InvalidAccessKeyId</Code></Error>")
+                return False
+            return True
+
+        def _send_xml(self, code: int, xml_body: str) -> None:
+            raw = xml_body.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/xml")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:  # noqa: N802
+            if not self._authed():
+                return
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path.lstrip("/")
+            if path == bucket_name:
+                qs = urllib.parse.parse_qs(parsed.query)
+                prefix = qs.get("prefix", [""])[0]
+                with lock:
+                    keys = sorted(k for k in key_index if k.startswith(prefix))
+                contents = "".join(f"<Contents><Key>{xml_escape(k)}</Key></Contents>" for k in keys)
+                self._send_xml(200, f"<ListBucketResult>{contents}</ListBucketResult>")
+                return
+            if path.startswith(f"{bucket_name}/"):
+                obj_key = path[len(bucket_name) + 1 :]
+                with lock:
+                    meta = key_index.get(obj_key)
+                if not meta:
+                    self._send_xml(404, "<Error><Code>NoSuchKey</Code></Error>")
+                    return
+                raw = meta["raw"].encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("x-amz-object-lock-mode", meta["lock_mode"])
+                self.send_header("x-amz-object-lock-retain-until-date", meta["retain_until"])
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            self._send_xml(404, "<Error><Code>NoSuchBucket</Code></Error>")
+
+        def do_PUT(self) -> None:  # noqa: N802
+            if not self._authed():
+                return
+            parsed = urllib.parse.urlparse(self.path)
+            path = parsed.path.lstrip("/")
+            if not path.startswith(f"{bucket_name}/"):
+                self._send_xml(404, "<Error><Code>NoSuchBucket</Code></Error>")
+                return
+            obj_key = path[len(bucket_name) + 1 :]
+            lock_mode = self.headers.get("x-amz-object-lock-mode", "")
+            retain_until = self.headers.get("x-amz-object-lock-retain-until-date", "")
+            if lock_mode not in ("COMPLIANCE", "GOVERNANCE") or not retain_until:
+                self._send_xml(400, "<Error><Code>InvalidRequest</Code></Error>")
+                return
+            length = int(self.headers.get("Content-Length", "0"))
+            raw_bytes = self.rfile.read(length)
+            cp = json.loads(raw_bytes.decode("utf-8"))
+            with lock:
+                if obj_key in key_index:
+                    self._send_xml(412, "<Error><Code>PreconditionFailed</Code></Error>")
+                    return
+                code, _ = store.put(cp, f"{cp['seq']}-{cp['entry_hash']}")
+                if code >= 400:
+                    self._send_xml(409, "<Error><Code>OperationAborted</Code></Error>")
+                    return
+                key_index[obj_key] = {
+                    "raw": raw_bytes.decode("utf-8"),
+                    "lock_mode": lock_mode,
+                    "retain_until": retain_until,
+                }
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_DELETE(self) -> None:  # noqa: N802
+            if not self._authed():
+                return
+            self._send_xml(403, "<Error><Code>AccessDenied</Code><Message>Object Lock COMPLIANCE active</Message></Error>")
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), S3Handler)
+    if tls_cert and tls_key:
+        ctx = build_server_ssl_context(tls_cert, tls_key, client_ca_file=client_ca)
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
     return srv, store, thread

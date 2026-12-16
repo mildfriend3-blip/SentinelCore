@@ -135,7 +135,7 @@ class SentinelHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/health":
-            self._send_json({"status": "ok", "version": "1.2.0", "auth_required": True})
+            self._send_json({"status": "ok", "version": "1.3.0", "auth_required": True})
             return
 
         principal = self._authenticate()
@@ -332,7 +332,7 @@ def main() -> None:
     host = os.environ.get("SENTINELCORE_HOST", "127.0.0.1")
     port = int(os.environ.get("SENTINELCORE_PORT", "8080"))
     server = ThreadingHTTPServer((host, port), SentinelHandler)
-    print(f"SentinelCore Control Center v1.2 listening on http://{host}:{port}")
+    print(f"SentinelCore Control Center v1.3 listening on http://{host}:{port}")
     if host not in ("127.0.0.1", "localhost", "::1") and os.environ.get("SENTINELCORE_TLS_TERMINATED") != "1":
         print("[Warning] Bound to non-loopback host without TLS termination flag; place behind deploy/Caddyfile.")
     if AUTH.bootstrap_admin_token:

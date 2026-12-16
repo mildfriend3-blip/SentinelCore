@@ -1,12 +1,12 @@
-# SentinelCore (v1.2 — Cryptographic Data-Retention & Experimental LLVM Transformation Platform)
+# SentinelCore (v1.3 — Independent Verification Release)
 
 > **"A cryptographic data-retention and tamper-evident audit platform paired with an experimental LLVM-based code-transformation research engine."**
 
-**SentinelCore** separates verified storage/audit engineering (**HalfLifeFS**) from experimental compiler transformation research (**MirageCC**) behind a multi-tenant, RBAC-authenticated Control Center (`v1.2.0`):
+**SentinelCore** separates verified storage/audit engineering (**HalfLifeFS**) from experimental compiler transformation research (**MirageCC**) behind a multi-tenant, RBAC-authenticated Control Center (`v1.3.0`):
 
-1. **HalfLifeFS (`halflife-engine/`)** — Thread-safe (`RLock` + SQLite WAL + `PRAGMA secure_delete = ON`) cryptographic retention engine with per-record AES-256-GCM DEKs wrapped via either local HKDF KEK or an isolated external HTTP KMS (`HttpKmsKeyProvider` / `start_reference_kms_server`), `os.fsync()`-backed atomic writes (`DirectorySyncError`), cross-process `fcntl.flock` checkpoint locking, an HMAC-checkpointed SHA-256 audit ledger with `resync_missing_checkpoints()`, a SQLite WAL `IdempotentCheckpointStore` with optional WORM Object-Lock (`403` delete/overwrite rejection) & authenticated hot backup/restore (`POST /checkpoints/backup`), disaster-recovery drills, and concurrency stress tests.
-2. **MirageCC (`mirage-engine/`)** — C++ LLVM 21 New Pass Manager plugin (`libMirageCC.so`) implementing semantics-preserving MBA identities (explicitly clearing `nsw`/`nuw` flags to prevent intermediate poison), two-share build-seeded XOR constant blinding (`MIRAGE_SEED`), volatile-backed decoy CFG diamonds, and `DominatorTree` + `LoopInfo` inter-procedural performance budgets (`MIRAGE_PROFILE=full|balanced`), validated with dedicated `nsw`/`nuw`/PHI/loop IR tests (`test_llvm_ir_semantics.py`), 100-pair fuzzing, realistic workloads, 40-kernel stripped-ELF + `dot-cfg` validation, and CI `radare2` + Z3 SSA evaluation.
-3. **SentinelCore Control Center (`backend/` + `dashboard/`)** — Bearer-token authenticated REST API (`v1.2.0`) with RBAC, strict `org_id` isolation, `413` body limits, TLS reverse-proxy template (`deploy/Caddyfile`), and a live GitHub Pages console fed from CI-attested artifacts.
+1. **HalfLifeFS (`halflife-engine/`)** — Thread-safe (`RLock` + SQLite WAL + `PRAGMA secure_delete = ON`) cryptographic retention engine with per-record AES-256-GCM DEKs wrapped via either local HKDF KEK, **HashiCorp Vault Transit (`VaultTransitKeyProvider`)**, or the TLS-enforced reference daemon (`HttpKmsKeyProvider` / `start_reference_kms_server`), enforcing `https://` for non-loopback endpoints (`tls_transport.py`), `os.fsync()`-backed atomic writes (`DirectorySyncError`), cross-process `fcntl.flock` checkpoint locking, an HMAC-checkpointed SHA-256 audit ledger with `resync_missing_checkpoints()`, **AWS SigV4 S3 Object Lock (`S3ObjectLockCheckpointSink`)** (`COMPLIANCE`/`GOVERNANCE` WORM headers), and the loopback SQLite WAL `IdempotentCheckpointStore` reference server with optional WORM retention simulation (`403` delete/overwrite rejection) & authenticated hot backup/restore (`POST /checkpoints/backup`). Note: `start_reference_*` servers in `kms.py` and `remote_server.py` are loopback reference/verification daemons, whereas `VaultTransitKeyProvider` and `S3ObjectLockCheckpointSink` target external managed infrastructure.
+2. **MirageCC (`mirage-engine/`)** — C++ LLVM 21 New Pass Manager plugin (`libMirageCC.so`) implementing semantics-preserving MBA identities (explicitly clearing `nsw`/`nuw` flags to prevent intermediate poison), two-share build-seeded XOR constant blinding (`MIRAGE_SEED`), volatile-backed decoy CFG diamonds, and `DominatorTree` + `LoopInfo` inter-procedural performance budgets (`MIRAGE_PROFILE=full|balanced`), validated with Alive2-style Z3 IR refinement proofs (`test_llvm_formal_translation.py` + 24 loop-free corpus kernels in CI), `nsw`/`nuw`/PHI/loop IR tests (`test_llvm_ir_semantics.py`), 100-pair fuzzing, realistic workloads, 40-kernel stripped-ELF + `dot-cfg` + independent `radare2` disassembly cross-validation, and Z3 symbolic recovery checks.
+3. **SentinelCore Control Center (`backend/` + `dashboard/`)** — Bearer-token authenticated REST API (`v1.3.0`) with RBAC, strict `org_id` isolation, `413` body limits, TLS reverse-proxy template (`deploy/Caddyfile`), and a live GitHub Pages console fed from CI-attested artifacts.
 
 <!-- BEGIN_CANONICAL_METRICS:README -->
 > **Canonical Snapshot Metrics (`Android` / `aarch64`, commit `ddb21a2`, clean core `True`):**
@@ -24,10 +24,11 @@ See [docs/installation.md](docs/installation.md), [docs/security-review.md](docs
 python3 scripts/init_keys.py
 set -a && source ~/.config/sentinelcore/sentinelcore.env && set +a
 
-# 2. Run independent end-to-end reproduction, doc-sync & manifest verification
-./scripts/reproduce.sh
+# 2. Run one-command independent verification (reproduction + manifest + optional OIDC attestation)
+./scripts/verify_release.sh
 
-# 3. Independently verify CI-signed benchmark artifacts via GitHub Sigstore OIDC
+# Or step-by-step:
+./scripts/reproduce.sh
 gh run download --repo mildfriend3-blip/SentinelCore --name sentinelcore-signed-benchmarks -D /tmp/sc-ci
 gh attestation verify /tmp/sc-ci/benchmarks/latest_results.json --repo mildfriend3-blip/SentinelCore
 

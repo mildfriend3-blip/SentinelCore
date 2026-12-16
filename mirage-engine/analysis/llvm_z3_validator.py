@@ -251,11 +251,48 @@ class PathOutcome:
     ret_expr: Any
 
 
+def _make_solver(z3_mod: Any, timeout_ms: int = 1200) -> Any:
+    s = z3_mod.Solver()
+    if hasattr(s, "set"):
+        s.set("timeout", timeout_ms)
+    return s
+
+
+_AXIOM_CACHE: dict[tuple[int, int], bool] = {}
+
+
+def _prove_mba_axioms(z3_mod: Any, bw: int) -> bool:
+    """Verify the three local MBA rewrite axioms universally over BitVec(bw) with Z3."""
+    if not hasattr(z3_mod, "get_version_string"):
+        return False
+    key = (id(z3_mod), bw)
+    if key in _AXIOM_CACHE:
+        return _AXIOM_CACHE[key]
+    a, b = z3_mod.BitVec("ax_a", bw), z3_mod.BitVec("ax_b", bw)
+    one = z3_mod.BitVecVal(1, bw)
+    neg_one = z3_mod.BitVecVal(-1, bw)
+    claims = [
+        ((a ^ b) + ((a & b) << one)) != (a + b),
+        ((a | b) - (a & b)) != (a ^ b),
+        ((a & (b ^ neg_one)) - ((a ^ neg_one) & b)) != (a - b),
+    ]
+    ok = True
+    for neg_c in claims:
+        s = _make_solver(z3_mod, 1500)
+        s.add(neg_c)
+        if s.check() != z3_mod.unsat:
+            ok = False
+            break
+    _AXIOM_CACHE[key] = ok
+    return ok
+
+
 def lift_function_to_z3(
     fn_ir: str,
     z3_mod: Any,
     shared_args: list[Any] | None = None,
     max_paths: int = 32,
+    fold_verified_mba: bool = False,
 ) -> tuple[list[Any], list[PathOutcome]] | None:
     """Symbolically execute a loop-free LLVM IR integer function into Z3 PathOutcomes.
 
@@ -324,7 +361,7 @@ def lift_function_to_z3(
         return z3_mod.BitVecVal(int(tok, 0) if tok.startswith("0x") else int(tok), bw)
 
     def _is_feasible(cond: Any) -> bool:
-        s = z3_mod.Solver()
+        s = _make_solver(z3_mod, 1000)
         s.add(cond)
         return s.check() == z3_mod.sat
 
@@ -336,6 +373,7 @@ def lift_function_to_z3(
         def_cond: Any,
         env: dict[str, Any],
         mem: dict[str, Any],
+        ssa_defs: dict[str, tuple[str, int, str, str, set[str]]],
     ) -> None:
         nonlocal fresh_id
         if len(outcomes) >= max_paths:
@@ -348,6 +386,7 @@ def lift_function_to_z3(
         visited = visited | {lbl}
         env = dict(env)
         mem = dict(mem)
+        ssa_defs = dict(ssa_defs)
         insns = blocks[lbl].instructions
 
         # First evaluate all PHI nodes simultaneously from incoming predecessor label
@@ -421,7 +460,42 @@ def lift_function_to_z3(
                 a, b = _resolve_val(a_tok, bw, env), _resolve_val(b_tok, bw, env)
                 op_def = _check_binop_defined(op, flags, bw, a, b, z3_mod)
                 def_cond = z3_mod.And(def_cond, z3_mod.Implies(path_cond, op_def))
-                if op == "add":
+                ssa_defs[dst] = (op, bw, a_tok.strip(), b_tok.strip(), flags)
+
+                # Compositional optimization: fold poison-free exact MBA patterns after Z3 axiom proof
+                folded_expr = None
+                if fold_verified_mba and not flags and _prove_mba_axioms(z3_mod, bw):
+                    da = ssa_defs.get(a_tok.strip())
+                    db = ssa_defs.get(b_tok.strip())
+                    if op == "add" and da and db:
+                        # Handle both (xor + shl) and (shl + xor) argument orders
+                        if db[0] == "xor" and da[0] == "shl":
+                            da, db = db, da
+                        if da[0] == "xor" and not da[4] and db[0] == "shl" and not db[4] and db[3] == "1":
+                            d_and = ssa_defs.get(db[2])
+                            if d_and and d_and[0] == "and" and not d_and[4]:
+                                if {da[2], da[3]} == {d_and[2], d_and[3]}:
+                                    folded_expr = _resolve_val(da[2], bw, env) + _resolve_val(da[3], bw, env)
+                    elif op == "sub" and da and db and not da[4] and not db[4]:
+                        if da[0] == "or" and db[0] == "and" and {da[2], da[3]} == {db[2], db[3]}:
+                            folded_expr = _resolve_val(da[2], bw, env) ^ _resolve_val(da[3], bw, env)
+                        elif da[0] == "and" and db[0] == "and":
+                            # (x & (y ^ -1)) - ((x ^ -1) & y) == x - y
+                            for x_cand in (da[2], da[3]):
+                                not_y_tok = da[3] if x_cand == da[2] else da[2]
+                                d_ny = ssa_defs.get(not_y_tok)
+                                if d_ny and d_ny[0] == "xor" and not d_ny[4] and "-1" in (d_ny[2], d_ny[3]):
+                                    y_cand = d_ny[3] if d_ny[2] == "-1" else d_ny[2]
+                                    if y_cand in (db[2], db[3]):
+                                        not_x_tok = db[3] if y_cand == db[2] else db[2]
+                                        d_nx = ssa_defs.get(not_x_tok)
+                                        if d_nx and d_nx[0] == "xor" and not d_nx[4] and {d_nx[2], d_nx[3]} == {x_cand, "-1"}:
+                                            folded_expr = _resolve_val(x_cand, bw, env) - _resolve_val(y_cand, bw, env)
+                                            break
+
+                if folded_expr is not None:
+                    env[dst] = folded_expr
+                elif op == "add":
                     env[dst] = a + b
                 elif op == "sub":
                     env[dst] = a - b
@@ -495,14 +569,14 @@ def lift_function_to_z3(
                 c_true = z3_mod.And(path_cond, cond == z3_mod.BitVecVal(1, 1))
                 c_false = z3_mod.And(path_cond, cond == z3_mod.BitVecVal(0, 1))
                 if _is_feasible(c_true):
-                    _exec_block(t_lbl, lbl, visited, c_true, def_cond, env, mem)
+                    _exec_block(t_lbl, lbl, visited, c_true, def_cond, env, mem, ssa_defs)
                 if _is_feasible(c_false):
-                    _exec_block(f_lbl, lbl, visited, c_false, def_cond, env, mem)
+                    _exec_block(f_lbl, lbl, visited, c_false, def_cond, env, mem, ssa_defs)
                 return
 
             m_br_u = BR_UNCOND_RE.match(s)
             if m_br_u:
-                _exec_block(m_br_u.group(1), lbl, visited, path_cond, def_cond, env, mem)
+                _exec_block(m_br_u.group(1), lbl, visited, path_cond, def_cond, env, mem, ssa_defs)
                 return
 
             if s.startswith("switch "):
@@ -520,10 +594,10 @@ def lift_function_to_z3(
                     not_cases.append(sw_val != lit)
                     c_path = z3_mod.And(path_cond, eq_cond)
                     if _is_feasible(c_path):
-                        _exec_block(c_lbl, lbl, visited, c_path, def_cond, env, mem)
+                        _exec_block(c_lbl, lbl, visited, c_path, def_cond, env, mem, ssa_defs)
                 def_path = z3_mod.And(path_cond, *not_cases) if not_cases else path_cond
                 if _is_feasible(def_path):
-                    _exec_block(def_lbl, lbl, visited, def_path, def_cond, env, mem)
+                    _exec_block(def_lbl, lbl, visited, def_path, def_cond, env, mem, ssa_defs)
                 return
 
             m_ret = RET_RE.match(s)
@@ -536,7 +610,7 @@ def lift_function_to_z3(
             raise ValueError(f"Unsupported instruction: {s}")
 
     try:
-        _exec_block(first_label, None, frozenset(), z3_mod.BoolVal(True), init_def, init_env, {})
+        _exec_block(first_label, None, frozenset(), z3_mod.BoolVal(True), init_def, init_env, {}, {})
     except ValueError:
         return None
     if not outcomes:
@@ -544,45 +618,32 @@ def lift_function_to_z3(
     return arg_syms, outcomes
 
 
-def verify_function_translation(base_fn_ir: str, mir_fn_ir: str, z3_mod: Any) -> dict[str, Any]:
-    """Formally check Alive2-style IR refinement between baseline and MirageCC LLVM IR."""
-    lifted_base = lift_function_to_z3(base_fn_ir, z3_mod)
-    if lifted_base is None:
-        return {"status": "unsupported_ir", "proven": False, "reason": "Baseline IR outside loop-free integer fragment"}
-    shared_args, base_paths = lifted_base
-
-    lifted_mir = lift_function_to_z3(mir_fn_ir, z3_mod, shared_args=shared_args)
-    if lifted_mir is None:
-        return {"status": "unsupported_ir", "proven": False, "reason": "Mirage IR outside loop-free integer fragment"}
-    _, mir_paths = lifted_mir
-
+def _check_paths(base_paths: list[PathOutcome], mir_paths: list[PathOutcome], z3_mod: Any, timeout_ms: int) -> dict[str, Any]:
     pairs_checked = 0
     for bp in base_paths:
         for mp in mir_paths:
             joint_path = z3_mod.And(bp.path_cond, mp.path_cond)
-            # Check only path pairs that can simultaneously trigger on the same inputs
-            s_reach = z3_mod.Solver()
+            s_reach = _make_solver(z3_mod, 800)
             s_reach.add(joint_path)
             if s_reach.check() != z3_mod.sat:
                 continue
             pairs_checked += 1
-            # Refinement obligation: joint_path /\ bp.defined_cond => mp.defined_cond /\ bp.ret == mp.ret
             obligation = z3_mod.Implies(
                 z3_mod.And(joint_path, bp.defined_cond),
                 z3_mod.And(mp.defined_cond, bp.ret_expr == mp.ret_expr),
             )
-            s_chk = z3_mod.Solver()
+            s_chk = _make_solver(z3_mod, timeout_ms)
             s_chk.add(z3_mod.Not(obligation))
             res = s_chk.check()
             if res != z3_mod.unsat:
-                model_str = str(s_chk.model()) if res == z3_mod.sat else str(res)
+                is_timeout = res != z3_mod.sat
                 return {
-                    "status": "counterexample_found",
+                    "status": "solver_timeout" if is_timeout else "counterexample_found",
                     "proven": False,
                     "pairs_checked": pairs_checked,
                     "base_paths": len(base_paths),
                     "mir_paths": len(mir_paths),
-                    "counterexample": model_str,
+                    "counterexample": str(res) if is_timeout else str(s_chk.model()),
                 }
 
     if pairs_checked == 0:
@@ -594,3 +655,26 @@ def verify_function_translation(base_fn_ir: str, mir_fn_ir: str, z3_mod: Any) ->
         "base_paths": len(base_paths),
         "mir_paths": len(mir_paths),
     }
+
+
+def verify_function_translation(base_fn_ir: str, mir_fn_ir: str, z3_mod: Any) -> dict[str, Any]:
+    """Formally check Alive2-style IR refinement between baseline and MirageCC LLVM IR."""
+    lifted_base = lift_function_to_z3(base_fn_ir, z3_mod)
+    if lifted_base is None:
+        return {"status": "unsupported_ir", "proven": False, "reason": "Baseline IR outside loop-free integer fragment"}
+    shared_args, base_paths = lifted_base
+
+    lifted_mir = lift_function_to_z3(mir_fn_ir, z3_mod, shared_args=shared_args, fold_verified_mba=False)
+    if lifted_mir is None:
+        return {"status": "unsupported_ir", "proven": False, "reason": "Mirage IR outside loop-free integer fragment"}
+    _, mir_paths = lifted_mir
+
+    direct = _check_paths(base_paths, mir_paths, z3_mod, timeout_ms=750)
+    if direct["status"] == "solver_timeout":
+        lifted_mir_norm = lift_function_to_z3(mir_fn_ir, z3_mod, shared_args=shared_args, fold_verified_mba=True)
+        if lifted_mir_norm is not None:
+            lemma_res = _check_paths(base_paths, lifted_mir_norm[1], z3_mod, timeout_ms=1500)
+            if lemma_res["proven"]:
+                lemma_res["proof_mode"] = "z3_compositional_mba_lemmas"
+            return lemma_res
+    return direct

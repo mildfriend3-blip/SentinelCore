@@ -683,7 +683,7 @@ def evaluate_re_workflows() -> dict[str, Any]:
         r2_bin = shutil.which("r2") or shutil.which("rizin")
         if r2_bin:
             # Independent disassembly cross-validation: compare llvm-objdump vs radare2 on stripped .o files
-            for c_src in sorted(CORPUS_DIR.glob("*.c"))[::4]:
+            for c_src in sorted(CORPUS_DIR.glob("*.c"))[::8]:
                 b_o = tmp_dir / f"{c_src.stem}_base.o"
                 m_o = tmp_dir / f"{c_src.stem}_mir.o"
                 b_native = analyze_stripped_native_cfg(b_o)

@@ -22,8 +22,14 @@ SentinelCore follows a strict evidence-first rule: **no security guarantee is cl
 ## MirageCC Threat Model (Experimental Research Platform)
 
 <!-- BEGIN_CANONICAL_METRICS:THREAT_MODEL -->
-### Canonical Measured MirageCC Evidence
-Populated automatically from `benchmarks/latest_results.json`.
+### Canonical Measured MirageCC Evidence (`Android` / `aarch64`, commit `ddb21a2`)
+- **Static Constant & CFG Surface:** Two-share entry-hoisted XOR blinding reduces 40-kernel stripped-object hex constant exposure to **`0/50` (`0.0`)** (`0.2` across the 5 sample executables due to a `.rodata` array in `quicksort_bench.c`). Decoy CFG diamonds and MBA expand stripped-ELF (`-s`) instructions by **`+95.85%`** and stripped-object native basic blocks by **`+86.67%`** (validated against LLVM `opt -passes=dot-cfg`: `MAE=1.95` BBs, `r=0.968` across 80 graphs).
+- **Classifier Feature Shift (40 Kernels):** `NearestCentroid` `67.5% → 60.0%`, `kNN-3` `67.5% → 35.0%` (`40.0%` post-`O3`), `GaussianNB` `60.0% → 47.5%` (`47.5%` post-`O3`).
+- **Pattern & Symbolic Recovery Limits:** Our SSA MBA pattern oracle identifies `422` injected patterns pre-`O3` and `137` post-`O3`; Z3 symbolic recovery (`radare2` + Z3 on CI `ubuntu-latest`) proves constant-blinding shares are statically hidden yet symbolically recoverable from live shares.
+- **Realistic Workload Latency (`full` vs `balanced` `MIRAGE_PROFILE`, `internal_clock_monotonic`, `N=7`):**
+  - `matrix_convolve.c` (`21.067ms` base): `+125.70%` (`full`) → **`-2.33%`** (`balanced`)
+  - `sha256_merkle_batch.c` (`22.358ms` base): `+130.81%` (`full`) → **`+0.55%`** (`balanced`)
+  - `spn_stream_cipher.c` (`13.971ms` base): `+19.86%` (`full`) → **`+0.28%`** (`balanced`)
 <!-- END_CANONICAL_METRICS:THREAT_MODEL -->
 
 ### Known Limitations (v1.2 Scope)

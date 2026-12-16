@@ -9,7 +9,10 @@
 3. **SentinelCore Control Center (`backend/` + `dashboard/`)** — Bearer-token authenticated REST API (`v1.2.0`) with RBAC, strict `org_id` isolation, `413` body limits, TLS reverse-proxy template (`deploy/Caddyfile`), and a live GitHub Pages console fed from CI-attested artifacts.
 
 <!-- BEGIN_CANONICAL_METRICS:README -->
-> **Canonical Snapshot Metrics:** Populated automatically from `benchmarks/latest_results.json` by `python3 benchmarks/sync_docs.py`.
+> **Canonical Snapshot Metrics (`Android` / `aarch64`, commit `ddb21a2`, clean core `True`):**
+> - **SHA-256 Merkle Batch (`-O2`):** `+130.81%` (`full`) → **`+0.55%`** (`balanced` loop-aware)
+> - **40-Kernel Native CFG & Constant Blinding:** `+86.67%` stripped BB expansion (`r=0.968` vs LLVM `dot-cfg`) | `0/50` (`0.0`) stripped constant exposure
+> - **Structural IR (`opt -O3`) & MBA Pattern Oracle:** `+95.85%` stripped insns | `422 → 137` pattern hits post-`O3`
 <!-- END_CANONICAL_METRICS:README -->
 
 ## Quickstart & Independent Provenance Verification

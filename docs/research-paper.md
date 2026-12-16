@@ -19,8 +19,24 @@ SentinelCore pairs a cryptographic data-retention & tamper-evident audit engine 
    - All published numbers across `README.md`, `docs/threat-model.md`, `docs/research-paper.md`, and `docs/benchmark-report.md` are generated automatically from `benchmarks/latest_results.json` and guarded in CI by `benchmarks/test_doc_consistency.py`.
 
 <!-- BEGIN_CANONICAL_METRICS:RESEARCH_PAPER -->
-## 3. Observed Canonical Results
-Populated automatically from `benchmarks/latest_results.json`.
+## 3. Observed Canonical Results (`Android` / `aarch64` / `clang version 21.1.8`, Clean Commit `ddb21a2`)
+Derived verbatim from [benchmarks/latest_results.json](../benchmarks/latest_results.json) (`source_tree_sha256=e941f6abd8df36ced0b84ebeeea74f23601c1ac9f76c902b2eecc497feaa3a44`). See [docs/benchmark-report.md](benchmark-report.md) and live CI `x86_64` runs on GitHub Pages for full distributions.
+
+- **Fuzz & IR Semantics:** `100 / 100` fuzz pairs + `nsw`/`nuw`/multi-edge PHI/loop IR tests (`test_llvm_ir_semantics.py`) preserved exact outputs.
+- **Workloads `full` vs `balanced` (`-O2`, `internal_clock_monotonic`):**
+  - `matrix_convolve.c` (`21.067ms` base, `N=7`): `+125.70%` (`full`) → **`-2.33%`** (`balanced`, `45` hot ops skipped)
+  - `sha256_merkle_batch.c` (`22.358ms` base, `N=7`): `+130.81%` (`full`) → **`+0.55%`** (`balanced`, `48` hot ops skipped)
+  - `spn_stream_cipher.c` (`13.971ms` base, `N=7`): `+19.86%` (`full`) → **`+0.28%`** (`balanced`, `40` hot ops skipped)
+  - `xorshift_cipher.c` (`N=15`/`N=9`): `+192.81%` (`full`) → **`+39.23%`** (`balanced`, `13` hot ops skipped)
+- **40-Kernel Stripped-ELF, Constant Blinding & CFG Validation:**
+  - Behaviour preservation: `40 / 40` (`100%`)
+  - Stripped ELF (`-s`) machine instructions / bool-arith expansion: `+95.85%` / `+341.21%`
+  - Stripped object native basic-block expansion / McCabe delta: **`+86.67%`** / `+0.05`
+  - CFG Ground-Truth Validation vs `LLVM opt -passes=dot-cfg`: `+129.26%` IR BB expansion, `1.95` BB MAE, **Pearson `r=0.968`** across 80 graphs
+  - 40-kernel constant exposure (`25` kernels with hex literals): **`0/50` (`0.0%`)** recovered statically (though symbolically recoverable from live shares in Z3)
+  - `opt -O3` expression recovery / CFG simplification / survival ratio: `23.2%` / `0.0%` / `84.1%`
+  - Structural SSA MBA pattern-oracle hits (Pre-`O3` → Post-`O3` residual): `422` → `137`
+  - Structural IR classifiers: `NearestCentroid` `67.5% → 60.0%`, `kNN-3` `67.5% → 35.0%` (`40.0%` post-`O3`), `GaussianNB` `60.0% → 47.5%` (`47.5%` post-`O3`).
 <!-- END_CANONICAL_METRICS:RESEARCH_PAPER -->
 
 - **Explicit Limitation:** Static binary constant hiding (`0%`–`6%` exposure) resists naive literal grepping, **not** dynamic analysis or symbolic execution (`z3-solver` recovers shares symbolically). Single-layer residual MBA patterns and global `.rodata` arrays confirm MirageCC remains an experimental compiler transformation research platform.

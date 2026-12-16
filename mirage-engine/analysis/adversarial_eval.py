@@ -123,7 +123,7 @@ def evaluate_adversarial_resilience() -> dict[str, Any]:
         "methodology_note": (
             "Measures static mnemonic entropy, boolean-to-add MBA expansion, instruction growth, "
             "and literal constant visibility. Literal constants remain recoverable because constant "
-            "blinding is not yet implemented in MirageCC v0.7."
+            "blinding is not yet implemented in MirageCC v0.8."
         ),
         "samples": sample_reports,
     }

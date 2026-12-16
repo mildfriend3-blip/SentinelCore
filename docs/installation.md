@@ -1,4 +1,4 @@
-# SentinelCore v0.7 Installation & Hardening Guide
+# SentinelCore v0.8 Installation & Hardening Guide
 
 ## Prerequisites
 - Python 3.10+ with `cryptography` (`pip install -r backend/requirements.txt`)
@@ -23,9 +23,10 @@ set -a && source ~/.config/sentinelcore/sentinelcore.env && set +a
 Optional hardening flags:
 - `SENTINELCORE_CHECKPOINT_URL` & `SENTINELCORE_CHECKPOINT_TOKEN`: Push audit checkpoints to an independent remote append-only HTTP service with `Idempotency-Key` headers and separate credentials.
 - `SENTINELCORE_STRICT_CHECKPOINTS=1`: Compensate/roll back SQLite audit commits if remote checkpoint delivery fails.
+- `SENTINELCORE_ALLOW_UNSYNCED_DIR=1`: Opt-in override only for filesystems returning `EINVAL`/`ENOTSUP` on `O_DIRECTORY` `fsync`; by default directory sync failures raise `DirectorySyncError`.
 - `SENTINELCORE_TLS_TERMINATED=1`: Acknowledge external TLS termination when binding to a non-loopback host behind `deploy/Caddyfile`.
 
-## 3. Run All Tests, Subprocess Crash-Injection, 100-Pair Fuzzing & 32-Kernel Recovery
+## 3. Run All Tests, Subprocess Crash-Injection, 100-Pair Fuzzing & 40-Kernel Recovery
 ```bash
 python3 halflife-engine/tests/test_halflife.py
 python3 halflife-engine/tests/test_crash_subprocess.py

@@ -388,6 +388,31 @@ class TestHalfLifeEngine(unittest.TestCase):
             self.assertIn("phantom", check["reason"])
             eng.close()
 
+    def test_directory_sync_failure_raises_explicit_error(self) -> None:
+        import errno
+        from unittest.mock import patch
+        from audit.checkpoints import FileCheckpointSink
+        from core.fs_utils import DirectorySyncError, atomic_write_bytes, fsync_dir
+
+        real_fsync = os.fsync
+
+        def failing_dir_fsync(fd: int) -> None:
+            # Fail only on directory descriptors (fstat S_ISDIR)
+            import stat
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError(errno.EIO, "Simulated I/O error on directory fsync")
+            return real_fsync(fd)
+
+        with tempfile.TemporaryDirectory() as td:
+            with patch("core.fs_utils.os.fsync", side_effect=failing_dir_fsync):
+                with self.assertRaises(DirectorySyncError):
+                    fsync_dir(Path(td))
+                with self.assertRaises(DirectorySyncError):
+                    atomic_write_bytes(Path(td) / "blob.bin", b"data")
+                sink = FileCheckpointSink(Path(td) / "cp.jsonl")
+                with self.assertRaises(DirectorySyncError):
+                    sink.append({"seq": 1, "entry_hash": "a" * 64, "hmac_tag": "b" * 64, "timestamp": "t"})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

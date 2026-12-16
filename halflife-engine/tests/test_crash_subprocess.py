@@ -169,6 +169,72 @@ class TestSubprocessCrashAndRemoteIdempotency(unittest.TestCase):
                 else:
                     os.environ["SENTINELCORE_MASTER_KEY"] = old_key
 
+    def test_persistent_remote_checkpoint_server_survives_restart(self) -> None:
+        token = "persistent-remote-tok"
+        with tempfile.TemporaryDirectory() as td:
+            remote_db = Path(td) / "remote_checkpoints.db"
+            cp1 = {"seq": 1, "entry_hash": "1" * 64, "hmac_tag": "a" * 64, "timestamp": "2026-12-16T00:00:01Z"}
+            cp2 = {"seq": 2, "entry_hash": "2" * 64, "hmac_tag": "b" * 64, "timestamp": "2026-12-16T00:00:02Z"}
+            cp3 = {"seq": 3, "entry_hash": "3" * 64, "hmac_tag": "c" * 64, "timestamp": "2026-12-16T00:00:03Z"}
+
+            srv1, store1, _ = start_reference_checkpoint_server(token, db_path=remote_db)
+            try:
+                sink1 = RemoteAppendCheckpointSink(f"http://127.0.0.1:{srv1.server_address[1]}/checkpoints", auth_token=token)
+                sink1.append(cp1)
+                sink1.append(cp2)
+                self.assertEqual(len(store1.list_all()), 2)
+            finally:
+                srv1.shutdown()
+                srv1.server_close()
+                store1.close()
+
+            # Restart a brand-new server instance against the same SQLite persistence file
+            srv2, store2, _ = start_reference_checkpoint_server(token, db_path=remote_db)
+            try:
+                sink2 = RemoteAppendCheckpointSink(f"http://127.0.0.1:{srv2.server_address[1]}/checkpoints", auth_token=token)
+                self.assertEqual(len(sink2.fetch_all()), 2)
+                # Idempotent replay after server restart must not duplicate
+                sink2.append(cp1)
+                self.assertEqual(len(store2.list_all()), 2)
+                # Conflicting hash for existing seq=2 after restart must still fail
+                with self.assertRaises(CheckpointConflictError):
+                    sink2.append({**cp2, "entry_hash": "f" * 64})
+                # Appending new seq=3 succeeds
+                sink2.append(cp3)
+                self.assertEqual(len(store2.list_all()), 3)
+            finally:
+                srv2.shutdown()
+                srv2.server_close()
+                store2.close()
+
+    def test_cross_process_concurrent_local_checkpoint_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cp_path = str(Path(td) / "shared.checkpoints.jsonl")
+            procs = []
+            for worker_id in range(4):
+                script = f"""
+import sys
+from pathlib import Path
+sys.path.insert(0, {str(ENGINE_ROOT)!r})
+from audit.checkpoints import FileCheckpointSink
+sink = FileCheckpointSink(Path({cp_path!r}))
+for k in range(6):
+    seq = {worker_id} * 6 + k + 1
+    cp = {{"seq": seq, "entry_hash": f"{{seq:064x}}", "hmac_tag": "0"*64, "timestamp": "t"}}
+    sink.append(cp)
+    sink.append(cp)  # Intentional duplicate retry under concurrent load
+"""
+                procs.append(subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+
+            for p in procs:
+                out, err = p.communicate(timeout=15)
+                self.assertEqual(p.returncode, 0, msg=f"Worker failed: {out}\n{err}")
+
+            sink = FileCheckpointSink(Path(cp_path))
+            entries = sink.fetch_all()
+            self.assertEqual(len(entries), 24)
+            self.assertEqual(sorted(int(e["seq"]) for e in entries), list(range(1, 25)))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

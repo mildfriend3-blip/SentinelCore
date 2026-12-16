@@ -51,7 +51,7 @@ def _summarize_timings(samples: list[float], warmup: int) -> dict[str, Any]:
     }
 
 
-def _measure_runs(binary: Path, runs: int = 15, warmup: int = 2) -> tuple[str, int, dict[str, Any], dict[str, Any] | None]:
+def _measure_runs(binary: Path, runs: int = 15, warmup: int = 2) -> tuple[str, int, bool, dict[str, Any], dict[str, Any] | None]:
     outputs: list[str] = []
     codes: list[int] = []
     wall_timings_ms: list[float] = []
@@ -71,9 +71,10 @@ def _measure_runs(binary: Path, runs: int = 15, warmup: int = 2) -> tuple[str, i
         if m:
             internal_timings_ms.append(float(m.group(1)))
 
+    all_consistent = (len(set(outputs)) == 1) and (len(set(codes)) == 1)
     wall_stats = _summarize_timings(wall_timings_ms, warmup=warmup)
     int_stats = _summarize_timings(internal_timings_ms, warmup=warmup) if internal_timings_ms else None
-    return outputs[0], codes[0], wall_stats, int_stats
+    return outputs[0], codes[0], all_consistent, wall_stats, int_stats
 
 
 def benchmark_sample(source_path: Path, opt_level: str = "-O2", runs: int = 15, warmup: int = 2) -> dict[str, Any]:
@@ -104,8 +105,8 @@ def benchmark_sample(source_path: Path, opt_level: str = "-O2", runs: int = 15, 
             text=True,
         )
 
-        base_out, base_rc, base_wall, base_int = _measure_runs(base_bin, runs=runs, warmup=warmup)
-        mir_out, mir_rc, mir_wall, mir_int = _measure_runs(mirage_bin, runs=runs, warmup=warmup)
+        base_out, base_rc, base_consistent, base_wall, base_int = _measure_runs(base_bin, runs=runs, warmup=warmup)
+        mir_out, mir_rc, mir_consistent, mir_wall, mir_int = _measure_runs(mirage_bin, runs=runs, warmup=warmup)
 
         base_stats = base_int if base_int is not None else base_wall
         mir_stats = mir_int if mir_int is not None else mir_wall
@@ -130,7 +131,8 @@ def benchmark_sample(source_path: Path, opt_level: str = "-O2", runs: int = 15, 
             "sample": source_path.name,
             "opt_level": opt_level,
             "timing_source": "internal_clock_monotonic" if base_int is not None else "wall_median",
-            "behaviour_preserved": (base_out == mir_out) and (base_rc == mir_rc),
+            "all_trials_consistent": base_consistent and mir_consistent,
+            "behaviour_preserved": base_consistent and mir_consistent and (base_out == mir_out) and (base_rc == mir_rc),
             "baseline_output": base_out,
             "mirage_output": mir_out,
             "baseline_size_bytes": base_size,

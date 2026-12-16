@@ -1,5 +1,5 @@
 {
-  "generated_at_epoch": 1797426455.3890398,
+  "generated_at_epoch": 1797430289.81539,
   "halflife": {
     "engine": "HalfLifeFS",
     "audit_chain_valid": true,
@@ -9,27 +9,27 @@
         "plaintext_bytes": 256,
         "ciphertext_bytes": 272,
         "storage_overhead_bytes": 16,
-        "encrypt_ms": 59.344,
-        "decrypt_ms": 6.35,
-        "erase_and_verify_ms": 32.749,
+        "encrypt_ms": 10.612,
+        "decrypt_ms": 4.753,
+        "erase_and_verify_ms": 30.493,
         "deletion_verified": true
       },
       {
         "plaintext_bytes": 4096,
         "ciphertext_bytes": 4112,
         "storage_overhead_bytes": 16,
-        "encrypt_ms": 46.554,
-        "decrypt_ms": 4.725,
-        "erase_and_verify_ms": 36.201,
+        "encrypt_ms": 12.186,
+        "decrypt_ms": 6.745,
+        "erase_and_verify_ms": 8.612,
         "deletion_verified": true
       },
       {
         "plaintext_bytes": 65536,
         "ciphertext_bytes": 65552,
         "storage_overhead_bytes": 16,
-        "encrypt_ms": 45.444,
-        "decrypt_ms": 18.076,
-        "erase_and_verify_ms": 29.146,
+        "encrypt_ms": 10.67,
+        "decrypt_ms": 5.737,
+        "erase_and_verify_ms": 12.939,
         "deletion_verified": true
       }
     ]
@@ -43,37 +43,38 @@
         "sample": "crc_checksum.c",
         "opt_level": "-O2",
         "timing_source": "wall_median",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "checksum=685afbc4",
         "mirage_output": "checksum=685afbc4",
         "baseline_size_bytes": 6136,
         "mirage_size_bytes": 6232,
         "binary_size_overhead_pct": 1.56,
-        "baseline_avg_ms": 7.119,
-        "mirage_avg_ms": 7.35,
+        "baseline_avg_ms": 17.89,
+        "mirage_avg_ms": 20.768,
         "baseline_timing_stats": {
           "trials": 15,
           "warmup_discarded": 2,
-          "median_ms": 7.119,
-          "mean_ms": 7.61,
-          "stdev_ms": 1.568,
-          "variance_ms2": 2.4573,
-          "iqr_ms": 0.885,
-          "min_ms": 6.021,
-          "max_ms": 11.122
+          "median_ms": 17.89,
+          "mean_ms": 15.992,
+          "stdev_ms": 6.443,
+          "variance_ms2": 41.5064,
+          "iqr_ms": 10.801,
+          "min_ms": 8.14,
+          "max_ms": 27.27
         },
         "mirage_timing_stats": {
           "trials": 15,
           "warmup_discarded": 2,
-          "median_ms": 7.35,
-          "mean_ms": 7.825,
-          "stdev_ms": 1.314,
-          "variance_ms2": 1.7261,
-          "iqr_ms": 0.951,
-          "min_ms": 6.885,
-          "max_ms": 11.885
+          "median_ms": 20.768,
+          "mean_ms": 20.714,
+          "stdev_ms": 9.847,
+          "variance_ms2": 96.9587,
+          "iqr_ms": 15.751,
+          "min_ms": 6.298,
+          "max_ms": 43.075
         },
-        "execution_time_overhead_pct": 3.24,
+        "execution_time_overhead_pct": 16.09,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1421,
@@ -114,37 +115,38 @@
         "sample": "license_verify.c",
         "opt_level": "-O2",
         "timing_source": "wall_median",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "verified=50000",
         "mirage_output": "verified=50000",
         "baseline_size_bytes": 6296,
         "mirage_size_bytes": 6344,
         "binary_size_overhead_pct": 0.76,
-        "baseline_avg_ms": 6.848,
-        "mirage_avg_ms": 8.91,
+        "baseline_avg_ms": 19.168,
+        "mirage_avg_ms": 10.445,
         "baseline_timing_stats": {
           "trials": 15,
           "warmup_discarded": 2,
-          "median_ms": 6.848,
-          "mean_ms": 7.536,
-          "stdev_ms": 1.497,
-          "variance_ms2": 2.2421,
-          "iqr_ms": 2.144,
-          "min_ms": 5.89,
-          "max_ms": 10.544
+          "median_ms": 19.168,
+          "mean_ms": 18.205,
+          "stdev_ms": 6.426,
+          "variance_ms2": 41.2913,
+          "iqr_ms": 6.687,
+          "min_ms": 5.887,
+          "max_ms": 30.605
         },
         "mirage_timing_stats": {
           "trials": 15,
           "warmup_discarded": 2,
-          "median_ms": 8.91,
-          "mean_ms": 11.634,
-          "stdev_ms": 5.398,
-          "variance_ms2": 29.1394,
-          "iqr_ms": 10.453,
-          "min_ms": 5.655,
-          "max_ms": 20.831
+          "median_ms": 10.445,
+          "mean_ms": 11.104,
+          "stdev_ms": 3.736,
+          "variance_ms2": 13.9553,
+          "iqr_ms": 7.125,
+          "min_ms": 5.505,
+          "max_ms": 17.495
         },
-        "execution_time_overhead_pct": 30.11,
+        "execution_time_overhead_pct": -45.51,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1551,
@@ -185,37 +187,38 @@
         "sample": "quicksort_bench.c",
         "opt_level": "-O2",
         "timing_source": "wall_median",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "sorted_digest=31d99e10 min=-2145454243 max=2145215729",
         "mirage_output": "sorted_digest=31d99e10 min=-2145454243 max=2145215729",
         "baseline_size_bytes": 6528,
         "mirage_size_bytes": 6656,
         "binary_size_overhead_pct": 1.96,
-        "baseline_avg_ms": 8.033,
-        "mirage_avg_ms": 11.375,
+        "baseline_avg_ms": 16.426,
+        "mirage_avg_ms": 10.078,
         "baseline_timing_stats": {
           "trials": 15,
           "warmup_discarded": 2,
-          "median_ms": 8.033,
-          "mean_ms": 8.889,
-          "stdev_ms": 3.005,
-          "variance_ms2": 9.032,
-          "iqr_ms": 5.312,
-          "min_ms": 5.953,
-          "max_ms": 15.579
+          "median_ms": 16.426,
+          "mean_ms": 14.596,
+          "stdev_ms": 5.11,
+          "variance_ms2": 26.1171,
+          "iqr_ms": 10.097,
+          "min_ms": 6.552,
+          "max_ms": 20.629
         },
         "mirage_timing_stats": {
           "trials": 15,
           "warmup_discarded": 2,
-          "median_ms": 11.375,
-          "mean_ms": 14.508,
-          "stdev_ms": 7.288,
-          "variance_ms2": 53.115,
-          "iqr_ms": 13.739,
-          "min_ms": 7.586,
-          "max_ms": 31.832
+          "median_ms": 10.078,
+          "mean_ms": 14.61,
+          "stdev_ms": 9.038,
+          "variance_ms2": 81.6885,
+          "iqr_ms": 13.64,
+          "min_ms": 6.47,
+          "max_ms": 38.816
         },
-        "execution_time_overhead_pct": 41.6,
+        "execution_time_overhead_pct": -38.65,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1768,
@@ -256,37 +259,38 @@
         "sample": "sub_overflow_edge.c",
         "opt_level": "-O2",
         "timing_source": "wall_median",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "edge_acc=d52d95cb",
         "mirage_output": "edge_acc=d52d95cb",
         "baseline_size_bytes": 6272,
         "mirage_size_bytes": 6368,
         "binary_size_overhead_pct": 1.53,
-        "baseline_avg_ms": 8.289,
-        "mirage_avg_ms": 7.804,
+        "baseline_avg_ms": 18.135,
+        "mirage_avg_ms": 13.361,
         "baseline_timing_stats": {
           "trials": 15,
           "warmup_discarded": 2,
-          "median_ms": 8.289,
-          "mean_ms": 9.723,
-          "stdev_ms": 4.249,
-          "variance_ms2": 18.0574,
-          "iqr_ms": 3.953,
-          "min_ms": 5.854,
-          "max_ms": 20.573
+          "median_ms": 18.135,
+          "mean_ms": 15.007,
+          "stdev_ms": 6.602,
+          "variance_ms2": 43.592,
+          "iqr_ms": 13.368,
+          "min_ms": 6.448,
+          "max_ms": 23.193
         },
         "mirage_timing_stats": {
           "trials": 15,
           "warmup_discarded": 2,
-          "median_ms": 7.804,
-          "mean_ms": 7.803,
-          "stdev_ms": 1.807,
-          "variance_ms2": 3.2645,
-          "iqr_ms": 1.91,
-          "min_ms": 5.792,
-          "max_ms": 12.829
+          "median_ms": 13.361,
+          "mean_ms": 15.725,
+          "stdev_ms": 8.07,
+          "variance_ms2": 65.1186,
+          "iqr_ms": 11.641,
+          "min_ms": 6.472,
+          "max_ms": 34.36
         },
-        "execution_time_overhead_pct": -5.85,
+        "execution_time_overhead_pct": -26.32,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1517,
@@ -327,37 +331,38 @@
         "sample": "xorshift_cipher.c",
         "opt_level": "-O2",
         "timing_source": "internal_clock_monotonic",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "cipher=441cab10 internal_ms=*",
         "mirage_output": "cipher=441cab10 internal_ms=*",
         "baseline_size_bytes": 6480,
         "mirage_size_bytes": 6608,
         "binary_size_overhead_pct": 1.98,
-        "baseline_avg_ms": 16.421,
-        "mirage_avg_ms": 26.179,
+        "baseline_avg_ms": 13.514,
+        "mirage_avg_ms": 30.946,
         "baseline_timing_stats": {
           "trials": 15,
           "warmup_discarded": 2,
-          "median_ms": 16.421,
-          "mean_ms": 16.803,
-          "stdev_ms": 3.055,
-          "variance_ms2": 9.3346,
-          "iqr_ms": 5.007,
-          "min_ms": 10.916,
-          "max_ms": 21.362
+          "median_ms": 13.514,
+          "mean_ms": 14.491,
+          "stdev_ms": 4.607,
+          "variance_ms2": 21.2276,
+          "iqr_ms": 8.408,
+          "min_ms": 9.226,
+          "max_ms": 22.186
         },
         "mirage_timing_stats": {
           "trials": 15,
           "warmup_discarded": 2,
-          "median_ms": 26.179,
-          "mean_ms": 26.257,
-          "stdev_ms": 1.621,
-          "variance_ms2": 2.6281,
-          "iqr_ms": 1.622,
-          "min_ms": 24.119,
-          "max_ms": 29.462
+          "median_ms": 30.946,
+          "mean_ms": 33.815,
+          "stdev_ms": 9.162,
+          "variance_ms2": 83.9488,
+          "iqr_ms": 15.023,
+          "min_ms": 24.261,
+          "max_ms": 52.432
         },
-        "execution_time_overhead_pct": 59.42,
+        "execution_time_overhead_pct": 128.99,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1672,
@@ -400,37 +405,38 @@
         "sample": "crc_checksum.c",
         "opt_level": "-O0",
         "timing_source": "wall_median",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "checksum=685afbc4",
         "mirage_output": "checksum=685afbc4",
         "baseline_size_bytes": 6344,
         "mirage_size_bytes": 6536,
         "binary_size_overhead_pct": 3.03,
-        "baseline_avg_ms": 9.794,
-        "mirage_avg_ms": 9.968,
+        "baseline_avg_ms": 22.224,
+        "mirage_avg_ms": 26.796,
         "baseline_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 9.794,
-          "mean_ms": 9.869,
-          "stdev_ms": 1.779,
-          "variance_ms2": 3.1661,
-          "iqr_ms": 2.487,
-          "min_ms": 7.964,
-          "max_ms": 13.262
+          "median_ms": 22.224,
+          "mean_ms": 19.833,
+          "stdev_ms": 3.668,
+          "variance_ms2": 13.4576,
+          "iqr_ms": 7.056,
+          "min_ms": 15.097,
+          "max_ms": 23.497
         },
         "mirage_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 9.968,
-          "mean_ms": 10.208,
-          "stdev_ms": 1.022,
-          "variance_ms2": 1.0449,
-          "iqr_ms": 1.368,
-          "min_ms": 9.133,
-          "max_ms": 12.128
+          "median_ms": 26.796,
+          "mean_ms": 22.214,
+          "stdev_ms": 9.687,
+          "variance_ms2": 93.8333,
+          "iqr_ms": 16.946,
+          "min_ms": 9.9,
+          "max_ms": 34.548
         },
-        "execution_time_overhead_pct": 1.78,
+        "execution_time_overhead_pct": 20.57,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1601,
@@ -471,37 +477,38 @@
         "sample": "license_verify.c",
         "opt_level": "-O0",
         "timing_source": "wall_median",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "verified=50000",
         "mirage_output": "verified=50000",
         "baseline_size_bytes": 6416,
         "mirage_size_bytes": 6592,
         "binary_size_overhead_pct": 2.74,
-        "baseline_avg_ms": 7.809,
-        "mirage_avg_ms": 8.269,
+        "baseline_avg_ms": 21.068,
+        "mirage_avg_ms": 20.463,
         "baseline_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 7.809,
-          "mean_ms": 8.0,
-          "stdev_ms": 1.41,
-          "variance_ms2": 1.9881,
-          "iqr_ms": 0.868,
-          "min_ms": 6.429,
-          "max_ms": 11.228
+          "median_ms": 21.068,
+          "mean_ms": 20.963,
+          "stdev_ms": 0.797,
+          "variance_ms2": 0.6358,
+          "iqr_ms": 0.904,
+          "min_ms": 19.728,
+          "max_ms": 22.172
         },
         "mirage_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 8.269,
-          "mean_ms": 9.066,
-          "stdev_ms": 2.772,
-          "variance_ms2": 7.6864,
-          "iqr_ms": 2.388,
-          "min_ms": 6.701,
-          "max_ms": 15.741
+          "median_ms": 20.463,
+          "mean_ms": 20.808,
+          "stdev_ms": 1.523,
+          "variance_ms2": 2.3185,
+          "iqr_ms": 1.435,
+          "min_ms": 19.324,
+          "max_ms": 24.19
         },
-        "execution_time_overhead_pct": 5.89,
+        "execution_time_overhead_pct": -2.87,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1655,
@@ -542,37 +549,38 @@
         "sample": "quicksort_bench.c",
         "opt_level": "-O0",
         "timing_source": "wall_median",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "sorted_digest=31d99e10 min=-2145454243 max=2145215729",
         "mirage_output": "sorted_digest=31d99e10 min=-2145454243 max=2145215729",
         "baseline_size_bytes": 6928,
         "mirage_size_bytes": 7168,
         "binary_size_overhead_pct": 3.46,
-        "baseline_avg_ms": 6.376,
-        "mirage_avg_ms": 6.216,
+        "baseline_avg_ms": 19.984,
+        "mirage_avg_ms": 20.122,
         "baseline_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 6.376,
-          "mean_ms": 6.591,
-          "stdev_ms": 1.431,
-          "variance_ms2": 2.0487,
-          "iqr_ms": 1.195,
-          "min_ms": 5.267,
-          "max_ms": 9.988
+          "median_ms": 19.984,
+          "mean_ms": 20.39,
+          "stdev_ms": 5.67,
+          "variance_ms2": 32.1438,
+          "iqr_ms": 3.474,
+          "min_ms": 9.491,
+          "max_ms": 30.95
         },
         "mirage_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 6.216,
-          "mean_ms": 6.142,
-          "stdev_ms": 0.42,
-          "variance_ms2": 0.1761,
-          "iqr_ms": 0.513,
-          "min_ms": 5.421,
-          "max_ms": 6.68
+          "median_ms": 20.122,
+          "mean_ms": 19.865,
+          "stdev_ms": 1.525,
+          "variance_ms2": 2.3257,
+          "iqr_ms": 1.337,
+          "min_ms": 17.251,
+          "max_ms": 21.954
         },
-        "execution_time_overhead_pct": -2.51,
+        "execution_time_overhead_pct": 0.69,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 2148,
@@ -613,37 +621,38 @@
         "sample": "sub_overflow_edge.c",
         "opt_level": "-O0",
         "timing_source": "wall_median",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "edge_acc=d52d95cb",
         "mirage_output": "edge_acc=d52d95cb",
         "baseline_size_bytes": 6528,
         "mirage_size_bytes": 6672,
         "binary_size_overhead_pct": 2.21,
-        "baseline_avg_ms": 6.369,
-        "mirage_avg_ms": 6.933,
+        "baseline_avg_ms": 16.418,
+        "mirage_avg_ms": 17.129,
         "baseline_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 6.369,
-          "mean_ms": 7.002,
-          "stdev_ms": 1.299,
-          "variance_ms2": 1.6863,
-          "iqr_ms": 1.645,
-          "min_ms": 5.845,
-          "max_ms": 9.805
+          "median_ms": 16.418,
+          "mean_ms": 15.337,
+          "stdev_ms": 5.51,
+          "variance_ms2": 30.3591,
+          "iqr_ms": 4.664,
+          "min_ms": 6.283,
+          "max_ms": 22.373
         },
         "mirage_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 6.933,
-          "mean_ms": 7.439,
-          "stdev_ms": 2.313,
-          "variance_ms2": 5.3519,
-          "iqr_ms": 0.835,
-          "min_ms": 5.431,
-          "max_ms": 13.062
+          "median_ms": 17.129,
+          "mean_ms": 16.447,
+          "stdev_ms": 3.104,
+          "variance_ms2": 9.6372,
+          "iqr_ms": 1.767,
+          "min_ms": 8.954,
+          "max_ms": 19.534
         },
-        "execution_time_overhead_pct": 8.86,
+        "execution_time_overhead_pct": 4.33,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1714,
@@ -684,37 +693,38 @@
         "sample": "xorshift_cipher.c",
         "opt_level": "-O0",
         "timing_source": "internal_clock_monotonic",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "cipher=441cab10 internal_ms=*",
         "mirage_output": "cipher=441cab10 internal_ms=*",
         "baseline_size_bytes": 6592,
         "mirage_size_bytes": 6784,
         "binary_size_overhead_pct": 2.91,
-        "baseline_avg_ms": 47.154,
-        "mirage_avg_ms": 68.261,
+        "baseline_avg_ms": 56.831,
+        "mirage_avg_ms": 75.059,
         "baseline_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 47.154,
-          "mean_ms": 47.196,
-          "stdev_ms": 0.714,
-          "variance_ms2": 0.5103,
-          "iqr_ms": 0.494,
-          "min_ms": 46.466,
-          "max_ms": 48.905
+          "median_ms": 56.831,
+          "mean_ms": 57.887,
+          "stdev_ms": 8.396,
+          "variance_ms2": 70.4934,
+          "iqr_ms": 10.93,
+          "min_ms": 46.946,
+          "max_ms": 74.359
         },
         "mirage_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 68.261,
-          "mean_ms": 68.78,
-          "stdev_ms": 1.147,
-          "variance_ms2": 1.3166,
-          "iqr_ms": 1.615,
-          "min_ms": 67.59,
-          "max_ms": 71.138
+          "median_ms": 75.059,
+          "mean_ms": 75.135,
+          "stdev_ms": 5.161,
+          "variance_ms2": 26.6324,
+          "iqr_ms": 6.882,
+          "min_ms": 69.333,
+          "max_ms": 84.679
         },
-        "execution_time_overhead_pct": 44.76,
+        "execution_time_overhead_pct": 32.07,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1784,
@@ -755,37 +765,38 @@
         "sample": "crc_checksum.c",
         "opt_level": "-O2",
         "timing_source": "wall_median",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "checksum=685afbc4",
         "mirage_output": "checksum=685afbc4",
         "baseline_size_bytes": 6136,
         "mirage_size_bytes": 6232,
         "binary_size_overhead_pct": 1.56,
-        "baseline_avg_ms": 6.623,
-        "mirage_avg_ms": 6.648,
+        "baseline_avg_ms": 17.493,
+        "mirage_avg_ms": 21.305,
         "baseline_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 6.623,
-          "mean_ms": 7.394,
-          "stdev_ms": 1.95,
-          "variance_ms2": 3.8016,
-          "iqr_ms": 0.63,
-          "min_ms": 5.724,
-          "max_ms": 12.046
+          "median_ms": 17.493,
+          "mean_ms": 17.243,
+          "stdev_ms": 3.734,
+          "variance_ms2": 13.9419,
+          "iqr_ms": 4.358,
+          "min_ms": 11.054,
+          "max_ms": 21.261
         },
         "mirage_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 6.648,
-          "mean_ms": 7.635,
-          "stdev_ms": 1.463,
-          "variance_ms2": 2.1399,
-          "iqr_ms": 1.822,
-          "min_ms": 6.45,
-          "max_ms": 10.63
+          "median_ms": 21.305,
+          "mean_ms": 21.798,
+          "stdev_ms": 10.192,
+          "variance_ms2": 103.8743,
+          "iqr_ms": 19.337,
+          "min_ms": 9.843,
+          "max_ms": 33.886
         },
-        "execution_time_overhead_pct": 0.38,
+        "execution_time_overhead_pct": 21.79,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1421,
@@ -826,37 +837,38 @@
         "sample": "license_verify.c",
         "opt_level": "-O2",
         "timing_source": "wall_median",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "verified=50000",
         "mirage_output": "verified=50000",
         "baseline_size_bytes": 6296,
         "mirage_size_bytes": 6344,
         "binary_size_overhead_pct": 0.76,
-        "baseline_avg_ms": 6.518,
-        "mirage_avg_ms": 5.465,
+        "baseline_avg_ms": 20.659,
+        "mirage_avg_ms": 20.971,
         "baseline_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 6.518,
-          "mean_ms": 6.85,
-          "stdev_ms": 1.377,
-          "variance_ms2": 1.8951,
-          "iqr_ms": 1.076,
-          "min_ms": 5.108,
-          "max_ms": 9.208
+          "median_ms": 20.659,
+          "mean_ms": 19.267,
+          "stdev_ms": 10.3,
+          "variance_ms2": 106.0942,
+          "iqr_ms": 11.831,
+          "min_ms": 5.927,
+          "max_ms": 35.349
         },
         "mirage_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 5.465,
-          "mean_ms": 5.619,
-          "stdev_ms": 0.714,
-          "variance_ms2": 0.5096,
-          "iqr_ms": 0.242,
-          "min_ms": 5.191,
-          "max_ms": 7.481
+          "median_ms": 20.971,
+          "mean_ms": 19.985,
+          "stdev_ms": 10.119,
+          "variance_ms2": 102.3947,
+          "iqr_ms": 11.775,
+          "min_ms": 6.594,
+          "max_ms": 38.48
         },
-        "execution_time_overhead_pct": -16.16,
+        "execution_time_overhead_pct": 1.51,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1551,
@@ -897,37 +909,38 @@
         "sample": "quicksort_bench.c",
         "opt_level": "-O2",
         "timing_source": "wall_median",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "sorted_digest=31d99e10 min=-2145454243 max=2145215729",
         "mirage_output": "sorted_digest=31d99e10 min=-2145454243 max=2145215729",
         "baseline_size_bytes": 6528,
         "mirage_size_bytes": 6656,
         "binary_size_overhead_pct": 1.96,
-        "baseline_avg_ms": 7.526,
-        "mirage_avg_ms": 6.923,
+        "baseline_avg_ms": 10.63,
+        "mirage_avg_ms": 19.172,
         "baseline_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 7.526,
-          "mean_ms": 7.62,
-          "stdev_ms": 0.586,
-          "variance_ms2": 0.3438,
-          "iqr_ms": 0.709,
-          "min_ms": 6.92,
-          "max_ms": 8.745
+          "median_ms": 10.63,
+          "mean_ms": 14.825,
+          "stdev_ms": 7.464,
+          "variance_ms2": 55.7083,
+          "iqr_ms": 11.956,
+          "min_ms": 6.175,
+          "max_ms": 25.324
         },
         "mirage_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 6.923,
-          "mean_ms": 7.132,
-          "stdev_ms": 1.257,
-          "variance_ms2": 1.5793,
-          "iqr_ms": 0.821,
-          "min_ms": 5.66,
-          "max_ms": 9.862
+          "median_ms": 19.172,
+          "mean_ms": 17.561,
+          "stdev_ms": 5.421,
+          "variance_ms2": 29.3919,
+          "iqr_ms": 6.162,
+          "min_ms": 7.499,
+          "max_ms": 25.069
         },
-        "execution_time_overhead_pct": -8.01,
+        "execution_time_overhead_pct": 80.36,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1768,
@@ -968,37 +981,38 @@
         "sample": "sub_overflow_edge.c",
         "opt_level": "-O2",
         "timing_source": "wall_median",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "edge_acc=d52d95cb",
         "mirage_output": "edge_acc=d52d95cb",
         "baseline_size_bytes": 6272,
         "mirage_size_bytes": 6368,
         "binary_size_overhead_pct": 1.53,
-        "baseline_avg_ms": 6.082,
-        "mirage_avg_ms": 9.478,
+        "baseline_avg_ms": 11.134,
+        "mirage_avg_ms": 17.609,
         "baseline_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 6.082,
-          "mean_ms": 7.28,
-          "stdev_ms": 3.439,
-          "variance_ms2": 11.8255,
-          "iqr_ms": 2.59,
-          "min_ms": 4.942,
-          "max_ms": 15.851
+          "median_ms": 11.134,
+          "mean_ms": 12.258,
+          "stdev_ms": 4.927,
+          "variance_ms2": 24.2773,
+          "iqr_ms": 7.358,
+          "min_ms": 6.776,
+          "max_ms": 20.337
         },
         "mirage_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 9.478,
-          "mean_ms": 9.697,
-          "stdev_ms": 4.217,
-          "variance_ms2": 17.7854,
-          "iqr_ms": 6.824,
-          "min_ms": 5.114,
-          "max_ms": 15.868
+          "median_ms": 17.609,
+          "mean_ms": 18.17,
+          "stdev_ms": 8.094,
+          "variance_ms2": 65.5061,
+          "iqr_ms": 9.504,
+          "min_ms": 10.797,
+          "max_ms": 34.514
         },
-        "execution_time_overhead_pct": 55.84,
+        "execution_time_overhead_pct": 58.16,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1517,
@@ -1039,37 +1053,38 @@
         "sample": "xorshift_cipher.c",
         "opt_level": "-O2",
         "timing_source": "internal_clock_monotonic",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "cipher=441cab10 internal_ms=*",
         "mirage_output": "cipher=441cab10 internal_ms=*",
         "baseline_size_bytes": 6480,
         "mirage_size_bytes": 6608,
         "binary_size_overhead_pct": 1.98,
-        "baseline_avg_ms": 13.626,
-        "mirage_avg_ms": 26.106,
+        "baseline_avg_ms": 18.288,
+        "mirage_avg_ms": 32.302,
         "baseline_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 13.626,
-          "mean_ms": 13.458,
-          "stdev_ms": 2.958,
-          "variance_ms2": 8.7502,
-          "iqr_ms": 3.893,
-          "min_ms": 9.387,
-          "max_ms": 19.001
+          "median_ms": 18.288,
+          "mean_ms": 17.921,
+          "stdev_ms": 4.719,
+          "variance_ms2": 22.2717,
+          "iqr_ms": 7.944,
+          "min_ms": 10.881,
+          "max_ms": 24.302
         },
         "mirage_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 26.106,
-          "mean_ms": 27.113,
-          "stdev_ms": 2.664,
-          "variance_ms2": 7.0951,
-          "iqr_ms": 3.118,
-          "min_ms": 24.06,
-          "max_ms": 31.89
+          "median_ms": 32.302,
+          "mean_ms": 33.564,
+          "stdev_ms": 8.598,
+          "variance_ms2": 73.9261,
+          "iqr_ms": 11.108,
+          "min_ms": 24.608,
+          "max_ms": 50.916
         },
-        "execution_time_overhead_pct": 91.59,
+        "execution_time_overhead_pct": 76.63,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1672,
@@ -1110,37 +1125,38 @@
         "sample": "crc_checksum.c",
         "opt_level": "-O3",
         "timing_source": "wall_median",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "checksum=685afbc4",
         "mirage_output": "checksum=685afbc4",
         "baseline_size_bytes": 6136,
         "mirage_size_bytes": 6232,
         "binary_size_overhead_pct": 1.56,
-        "baseline_avg_ms": 6.821,
-        "mirage_avg_ms": 7.039,
+        "baseline_avg_ms": 18.888,
+        "mirage_avg_ms": 15.161,
         "baseline_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 6.821,
-          "mean_ms": 7.093,
-          "stdev_ms": 1.051,
-          "variance_ms2": 1.1056,
-          "iqr_ms": 1.389,
-          "min_ms": 5.836,
-          "max_ms": 8.739
+          "median_ms": 18.888,
+          "mean_ms": 18.874,
+          "stdev_ms": 9.689,
+          "variance_ms2": 93.8723,
+          "iqr_ms": 13.008,
+          "min_ms": 6.998,
+          "max_ms": 37.414
         },
         "mirage_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 7.039,
-          "mean_ms": 8.277,
-          "stdev_ms": 2.388,
-          "variance_ms2": 5.7018,
-          "iqr_ms": 2.011,
-          "min_ms": 6.444,
-          "max_ms": 12.403
+          "median_ms": 15.161,
+          "mean_ms": 16.335,
+          "stdev_ms": 4.329,
+          "variance_ms2": 18.7402,
+          "iqr_ms": 5.615,
+          "min_ms": 11.651,
+          "max_ms": 25.108
         },
-        "execution_time_overhead_pct": 3.2,
+        "execution_time_overhead_pct": -19.73,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1421,
@@ -1181,37 +1197,38 @@
         "sample": "license_verify.c",
         "opt_level": "-O3",
         "timing_source": "wall_median",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "verified=50000",
         "mirage_output": "verified=50000",
         "baseline_size_bytes": 6296,
         "mirage_size_bytes": 6344,
         "binary_size_overhead_pct": 0.76,
-        "baseline_avg_ms": 7.516,
-        "mirage_avg_ms": 6.448,
+        "baseline_avg_ms": 13.135,
+        "mirage_avg_ms": 18.498,
         "baseline_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 7.516,
-          "mean_ms": 7.831,
-          "stdev_ms": 1.344,
-          "variance_ms2": 1.8051,
-          "iqr_ms": 1.255,
-          "min_ms": 6.364,
-          "max_ms": 10.947
+          "median_ms": 13.135,
+          "mean_ms": 14.629,
+          "stdev_ms": 5.397,
+          "variance_ms2": 29.13,
+          "iqr_ms": 9.234,
+          "min_ms": 8.585,
+          "max_ms": 23.037
         },
         "mirage_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 6.448,
-          "mean_ms": 6.727,
-          "stdev_ms": 0.917,
-          "variance_ms2": 0.8412,
-          "iqr_ms": 0.535,
-          "min_ms": 5.848,
-          "max_ms": 8.661
+          "median_ms": 18.498,
+          "mean_ms": 19.243,
+          "stdev_ms": 12.132,
+          "variance_ms2": 147.191,
+          "iqr_ms": 11.932,
+          "min_ms": 6.051,
+          "max_ms": 46.211
         },
-        "execution_time_overhead_pct": -14.21,
+        "execution_time_overhead_pct": 40.83,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1551,
@@ -1252,37 +1269,38 @@
         "sample": "quicksort_bench.c",
         "opt_level": "-O3",
         "timing_source": "wall_median",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "sorted_digest=31d99e10 min=-2145454243 max=2145215729",
         "mirage_output": "sorted_digest=31d99e10 min=-2145454243 max=2145215729",
         "baseline_size_bytes": 6528,
         "mirage_size_bytes": 6656,
         "binary_size_overhead_pct": 1.96,
-        "baseline_avg_ms": 6.7,
-        "mirage_avg_ms": 8.39,
+        "baseline_avg_ms": 15.852,
+        "mirage_avg_ms": 12.599,
         "baseline_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 6.7,
-          "mean_ms": 6.911,
-          "stdev_ms": 0.866,
-          "variance_ms2": 0.7499,
-          "iqr_ms": 0.59,
-          "min_ms": 5.896,
-          "max_ms": 8.703
+          "median_ms": 15.852,
+          "mean_ms": 16.826,
+          "stdev_ms": 8.58,
+          "variance_ms2": 73.6105,
+          "iqr_ms": 10.008,
+          "min_ms": 6.873,
+          "max_ms": 33.076
         },
         "mirage_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 8.39,
-          "mean_ms": 8.133,
-          "stdev_ms": 1.134,
-          "variance_ms2": 1.2851,
-          "iqr_ms": 1.708,
-          "min_ms": 6.627,
-          "max_ms": 9.649
+          "median_ms": 12.599,
+          "mean_ms": 13.12,
+          "stdev_ms": 5.476,
+          "variance_ms2": 29.9884,
+          "iqr_ms": 9.553,
+          "min_ms": 5.868,
+          "max_ms": 20.017
         },
-        "execution_time_overhead_pct": 25.22,
+        "execution_time_overhead_pct": -20.52,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1768,
@@ -1323,37 +1341,38 @@
         "sample": "sub_overflow_edge.c",
         "opt_level": "-O3",
         "timing_source": "wall_median",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "edge_acc=d52d95cb",
         "mirage_output": "edge_acc=d52d95cb",
         "baseline_size_bytes": 6272,
         "mirage_size_bytes": 6368,
         "binary_size_overhead_pct": 1.53,
-        "baseline_avg_ms": 5.269,
-        "mirage_avg_ms": 5.862,
+        "baseline_avg_ms": 12.353,
+        "mirage_avg_ms": 11.907,
         "baseline_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 5.269,
-          "mean_ms": 5.313,
-          "stdev_ms": 0.271,
-          "variance_ms2": 0.0733,
-          "iqr_ms": 0.283,
-          "min_ms": 4.974,
-          "max_ms": 5.831
+          "median_ms": 12.353,
+          "mean_ms": 15.164,
+          "stdev_ms": 6.021,
+          "variance_ms2": 36.2494,
+          "iqr_ms": 8.825,
+          "min_ms": 9.092,
+          "max_ms": 24.454
         },
         "mirage_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 5.862,
-          "mean_ms": 6.187,
-          "stdev_ms": 0.845,
-          "variance_ms2": 0.7135,
-          "iqr_ms": 1.322,
-          "min_ms": 5.083,
-          "max_ms": 7.451
+          "median_ms": 11.907,
+          "mean_ms": 13.957,
+          "stdev_ms": 6.371,
+          "variance_ms2": 40.5922,
+          "iqr_ms": 8.6,
+          "min_ms": 7.232,
+          "max_ms": 25.611
         },
-        "execution_time_overhead_pct": 11.25,
+        "execution_time_overhead_pct": -3.61,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1517,
@@ -1394,37 +1413,38 @@
         "sample": "xorshift_cipher.c",
         "opt_level": "-O3",
         "timing_source": "internal_clock_monotonic",
+        "all_trials_consistent": true,
         "behaviour_preserved": true,
         "baseline_output": "cipher=441cab10 internal_ms=*",
         "mirage_output": "cipher=441cab10 internal_ms=*",
         "baseline_size_bytes": 6480,
         "mirage_size_bytes": 6608,
         "binary_size_overhead_pct": 1.98,
-        "baseline_avg_ms": 9.328,
-        "mirage_avg_ms": 24.297,
+        "baseline_avg_ms": 18.823,
+        "mirage_avg_ms": 24.707,
         "baseline_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 9.328,
-          "mean_ms": 9.313,
-          "stdev_ms": 0.24,
-          "variance_ms2": 0.0574,
-          "iqr_ms": 0.207,
-          "min_ms": 9.096,
-          "max_ms": 9.889
+          "median_ms": 18.823,
+          "mean_ms": 17.859,
+          "stdev_ms": 5.406,
+          "variance_ms2": 29.2251,
+          "iqr_ms": 5.313,
+          "min_ms": 9.315,
+          "max_ms": 24.692
         },
         "mirage_timing_stats": {
           "trials": 9,
           "warmup_discarded": 2,
-          "median_ms": 24.297,
-          "mean_ms": 25.408,
-          "stdev_ms": 1.777,
-          "variance_ms2": 3.1575,
-          "iqr_ms": 2.925,
-          "min_ms": 23.833,
-          "max_ms": 28.633
+          "median_ms": 24.707,
+          "mean_ms": 27.696,
+          "stdev_ms": 6.028,
+          "variance_ms2": 36.3384,
+          "iqr_ms": 2.369,
+          "min_ms": 23.95,
+          "max_ms": 39.843
         },
-        "execution_time_overhead_pct": 160.47,
+        "execution_time_overhead_pct": 31.26,
         "disassembly": {
           "baseline": {
             "text_section_bytes": 1672,
@@ -1466,13 +1486,13 @@
   "adversarial_evaluation": {
     "evaluation": "MirageCC Adversarial Static-Analysis Baseline vs Transformed",
     "all_behaviours_preserved": true,
-    "methodology_note": "Measures static mnemonic entropy, boolean-to-add MBA expansion, instruction growth, and literal constant visibility. Literal constants remain recoverable because constant blinding is not yet implemented in MirageCC v0.7.",
+    "methodology_note": "Measures static mnemonic entropy, boolean-to-add MBA expansion, instruction growth, and literal constant visibility. Literal constants remain recoverable because constant blinding is not yet implemented in MirageCC v0.8.",
     "samples": [
       {
         "sample": "crc_checksum.c",
         "behaviour_preserved": true,
         "binary_size_overhead_pct": 1.56,
-        "execution_time_overhead_pct": 10.95,
+        "execution_time_overhead_pct": 55.16,
         "baseline_analysis": {
           "mnemonic_entropy": 4.384,
           "total_instructions": 115,
@@ -1496,7 +1516,7 @@
         "sample": "license_verify.c",
         "behaviour_preserved": true,
         "binary_size_overhead_pct": 0.76,
-        "execution_time_overhead_pct": -12.15,
+        "execution_time_overhead_pct": -9.91,
         "baseline_analysis": {
           "mnemonic_entropy": 4.549,
           "total_instructions": 144,
@@ -1520,7 +1540,7 @@
         "sample": "quicksort_bench.c",
         "behaviour_preserved": true,
         "binary_size_overhead_pct": 1.96,
-        "execution_time_overhead_pct": -7.8,
+        "execution_time_overhead_pct": -16.46,
         "baseline_analysis": {
           "mnemonic_entropy": 4.527,
           "total_instructions": 183,
@@ -1544,7 +1564,7 @@
         "sample": "sub_overflow_edge.c",
         "behaviour_preserved": true,
         "binary_size_overhead_pct": 1.53,
-        "execution_time_overhead_pct": 34.4,
+        "execution_time_overhead_pct": 16.71,
         "baseline_analysis": {
           "mnemonic_entropy": 4.33,
           "total_instructions": 131,
@@ -1568,7 +1588,7 @@
         "sample": "xorshift_cipher.c",
         "behaviour_preserved": true,
         "binary_size_overhead_pct": 1.98,
-        "execution_time_overhead_pct": 201.11,
+        "execution_time_overhead_pct": 42.28,
         "baseline_analysis": {
           "mnemonic_entropy": 4.48,
           "total_instructions": 150,
@@ -1591,44 +1611,50 @@
     ]
   },
   "deobfuscation_baseline": {
-    "evaluation": "MirageCC v0.7 Multi-Classifier & De-obfuscation Recovery Evaluation",
-    "corpus_size": 32,
+    "evaluation": "MirageCC v0.8 Multi-Classifier, Stripped-Binary & De-obfuscation Evaluation",
+    "corpus_size": 40,
     "all_behaviours_preserved": true,
-    "baseline_classifier_accuracy": 0.594,
-    "post_mirage_classifier_accuracy": 0.562,
-    "post_opt_o3_classifier_accuracy": 0.469,
-    "classifier_accuracy_drop": 0.032,
+    "baseline_classifier_accuracy": 0.675,
+    "post_mirage_classifier_accuracy": 0.6,
+    "post_opt_o3_classifier_accuracy": 0.5,
+    "classifier_accuracy_drop": 0.075,
     "classifier_models": {
       "nearest_centroid": {
-        "baseline_accuracy": 0.594,
-        "post_mirage_accuracy": 0.562,
-        "post_opt_o3_accuracy": 0.469,
-        "accuracy_drop_pp": 3.1
+        "baseline_accuracy": 0.675,
+        "post_mirage_accuracy": 0.6,
+        "post_opt_o3_accuracy": 0.5,
+        "accuracy_drop_pp": 7.5
       },
       "knn_k3": {
-        "baseline_accuracy": 0.688,
-        "post_mirage_accuracy": 0.531,
-        "post_opt_o3_accuracy": 0.469,
-        "accuracy_drop_pp": 15.6
+        "baseline_accuracy": 0.675,
+        "post_mirage_accuracy": 0.625,
+        "post_opt_o3_accuracy": 0.6,
+        "accuracy_drop_pp": 5.0
       },
       "gaussian_nb": {
-        "baseline_accuracy": 0.562,
-        "post_mirage_accuracy": 0.688,
-        "post_opt_o3_accuracy": 0.375,
+        "baseline_accuracy": 0.6,
+        "post_mirage_accuracy": 0.725,
+        "post_opt_o3_accuracy": 0.5,
         "accuracy_drop_pp": -12.5
       }
     },
-    "avg_post_o3_ir_survival_ratio": 0.526,
-    "avg_expression_recovery_rate": 0.471,
-    "avg_cfg_simplification_rate": 0.844,
-    "methodology_note": "Evaluates 32 labeled C kernels across 4 categories (algo, auth, cipher, hash) with 3 independent leave-one-out classifiers (NearestCentroid, kNN-3, GaussianNB) and LLVM opt -O3 expression/CFG recovery workflows. Caveat: accuracy degradation on structural IR classifiers demonstrates feature-distribution shift, not resistance against human analysts, interactive decompilers (Ghidra/IDA), or AI reverse-engineering agents.",
+    "avg_post_o3_ir_survival_ratio": 0.529,
+    "avg_expression_recovery_rate": 0.472,
+    "avg_cfg_simplification_rate": 0.85,
+    "avg_stripped_binary_instruction_expansion_pct": 23.47,
+    "avg_stripped_binary_bool_arith_expansion_pct": 95.14,
+    "methodology_note": "Evaluates 40 labeled C kernels across 4 categories (algo, auth, cipher, hash) with 3 independent leave-one-out classifiers (NearestCentroid, kNN-3, GaussianNB), LLVM opt -O3 expression/CFG recovery workflows, and stripped-symbol (-s) ELF disassembly expansion. Caveat: accuracy shifts on structural IR classifiers demonstrate feature-distribution shift, not resistance against human analysts, interactive decompilers (Ghidra/IDA), or AI reverse-engineering agents.",
     "kernels": [
       {
         "kernel": "algo_binary_search.c",
         "category": "algo",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6696,
-        "mirage_size_bytes": 6792,
+        "baseline_size_bytes": 4944,
+        "mirage_size_bytes": 5040,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 13.1,
+          "bool_arith_expansion_pct": 68.42
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 20,
@@ -1682,8 +1708,12 @@
         "kernel": "algo_bsearch_count.c",
         "category": "algo",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6680,
-        "mirage_size_bytes": 6776,
+        "baseline_size_bytes": 4928,
+        "mirage_size_bytes": 5024,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 12.8,
+          "bool_arith_expansion_pct": 72.22
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 16,
@@ -1737,8 +1767,12 @@
         "kernel": "algo_bubble_sort.c",
         "category": "algo",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6408,
-        "mirage_size_bytes": 6472,
+        "baseline_size_bytes": 4656,
+        "mirage_size_bytes": 4720,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 9.35,
+          "bool_arith_expansion_pct": 26.32
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 24,
@@ -1792,8 +1826,12 @@
         "kernel": "algo_gcd_lcm.c",
         "category": "algo",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6216,
-        "mirage_size_bytes": 6280,
+        "baseline_size_bytes": 4496,
+        "mirage_size_bytes": 4560,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 14.29,
+          "bool_arith_expansion_pct": 121.43
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 7,
@@ -1844,11 +1882,74 @@
         }
       },
       {
+        "kernel": "algo_heap_sift.c",
+        "category": "algo",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 4928,
+        "mirage_size_bytes": 4976,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 4.5,
+          "bool_arith_expansion_pct": 112.5
+        },
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 41,
+            "ir_basic_blocks": 7,
+            "add_sub_mul": 1,
+            "bitwise": 2,
+            "branches": 7,
+            "cmps": 5,
+            "mem_ops": 14
+          },
+          "mirage_kernel": {
+            "ir_instructions": 53,
+            "ir_basic_blocks": 9,
+            "add_sub_mul": 3,
+            "bitwise": 6,
+            "branches": 9,
+            "cmps": 6,
+            "mem_ops": 16
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 47,
+            "ir_basic_blocks": 8,
+            "add_sub_mul": 1,
+            "bitwise": 5,
+            "branches": 7,
+            "cmps": 5,
+            "mem_ops": 16
+          },
+          "ir_expansion_survival_ratio": 0.5,
+          "expression_recovery_rate": 0.5,
+          "cfg_simplification_rate": 0.5
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1909,
+            "disasm_instructions": 200,
+            "disasm_branches": 33,
+            "boolean_arith_instructions": 16,
+            "unique_mnemonics": 38
+          },
+          "mirage": {
+            "text_section_bytes": 1945,
+            "disasm_instructions": 209,
+            "disasm_branches": 33,
+            "boolean_arith_instructions": 34,
+            "unique_mnemonics": 40
+          }
+        }
+      },
+      {
         "kernel": "algo_insertion_sort.c",
         "category": "algo",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6472,
-        "mirage_size_bytes": 6504,
+        "baseline_size_bytes": 4720,
+        "mirage_size_bytes": 4752,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 4.79,
+          "bool_arith_expansion_pct": 15.79
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 24,
@@ -1902,8 +2003,12 @@
         "kernel": "algo_isqrt.c",
         "category": "algo",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6264,
-        "mirage_size_bytes": 6376,
+        "baseline_size_bytes": 4544,
+        "mirage_size_bytes": 4656,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 19.4,
+          "bool_arith_expansion_pct": 83.33
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 23,
@@ -1957,8 +2062,12 @@
         "kernel": "algo_linear_search.c",
         "category": "algo",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6552,
-        "mirage_size_bytes": 6632,
+        "baseline_size_bytes": 4800,
+        "mirage_size_bytes": 4880,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 10.0,
+          "bool_arith_expansion_pct": 58.82
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 13,
@@ -2009,11 +2118,74 @@
         }
       },
       {
+        "kernel": "algo_merge_step.c",
+        "category": "algo",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 5344,
+        "mirage_size_bytes": 5728,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 34.06,
+          "bool_arith_expansion_pct": 112.31
+        },
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 125,
+            "ir_basic_blocks": 18,
+            "add_sub_mul": 24,
+            "bitwise": 9,
+            "branches": 18,
+            "cmps": 13,
+            "mem_ops": 34
+          },
+          "mirage_kernel": {
+            "ir_instructions": 208,
+            "ir_basic_blocks": 20,
+            "add_sub_mul": 26,
+            "bitwise": 84,
+            "branches": 20,
+            "cmps": 14,
+            "mem_ops": 36
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 195,
+            "ir_basic_blocks": 19,
+            "add_sub_mul": 23,
+            "bitwise": 77,
+            "branches": 18,
+            "cmps": 13,
+            "mem_ops": 36
+          },
+          "ir_expansion_survival_ratio": 0.843,
+          "expression_recovery_rate": 0.13,
+          "cfg_simplification_rate": 0.5
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 2314,
+            "disasm_instructions": 276,
+            "disasm_branches": 27,
+            "boolean_arith_instructions": 65,
+            "unique_mnemonics": 49
+          },
+          "mirage": {
+            "text_section_bytes": 2698,
+            "disasm_instructions": 370,
+            "disasm_branches": 27,
+            "boolean_arith_instructions": 138,
+            "unique_mnemonics": 54
+          }
+        }
+      },
+      {
         "kernel": "algo_selection_sort.c",
         "category": "algo",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6408,
-        "mirage_size_bytes": 6472,
+        "baseline_size_bytes": 4656,
+        "mirage_size_bytes": 4720,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 9.35,
+          "bool_arith_expansion_pct": 52.94
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 30,
@@ -2067,8 +2239,12 @@
         "kernel": "auth_challenge_resp.c",
         "category": "auth",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6256,
-        "mirage_size_bytes": 6400,
+        "baseline_size_bytes": 4528,
+        "mirage_size_bytes": 4672,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 25.2,
+          "bool_arith_expansion_pct": 86.36
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 9,
@@ -2122,8 +2298,12 @@
         "kernel": "auth_crc_license.c",
         "category": "auth",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6232,
-        "mirage_size_bytes": 6344,
+        "baseline_size_bytes": 4512,
+        "mirage_size_bytes": 4624,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 22.95,
+          "bool_arith_expansion_pct": 100.0
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 10,
@@ -2177,8 +2357,12 @@
         "kernel": "auth_epoch_ticket.c",
         "category": "auth",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6288,
-        "mirage_size_bytes": 6416,
+        "baseline_size_bytes": 4560,
+        "mirage_size_bytes": 4688,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 23.88,
+          "bool_arith_expansion_pct": 95.65
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 11,
@@ -2229,11 +2413,74 @@
         }
       },
       {
+        "kernel": "auth_hmac_fold.c",
+        "category": "auth",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 4560,
+        "mirage_size_bytes": 4720,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 27.41,
+          "bool_arith_expansion_pct": 100.0
+        },
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 9,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 2,
+            "bitwise": 4,
+            "branches": 0,
+            "cmps": 1,
+            "mem_ops": 0
+          },
+          "mirage_kernel": {
+            "ir_instructions": 28,
+            "ir_basic_blocks": 2,
+            "add_sub_mul": 6,
+            "bitwise": 13,
+            "branches": 2,
+            "cmps": 2,
+            "mem_ops": 2
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 19,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 3,
+            "bitwise": 10,
+            "branches": 0,
+            "cmps": 1,
+            "mem_ops": 2
+          },
+          "ir_expansion_survival_ratio": 0.526,
+          "expression_recovery_rate": 0.462,
+          "cfg_simplification_rate": 1.0
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1534,
+            "disasm_instructions": 135,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 25,
+            "unique_mnemonics": 34
+          },
+          "mirage": {
+            "text_section_bytes": 1690,
+            "disasm_instructions": 172,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 50,
+            "unique_mnemonics": 37
+          }
+        }
+      },
+      {
         "kernel": "auth_hmac_mask.c",
         "category": "auth",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6296,
-        "mirage_size_bytes": 6440,
+        "baseline_size_bytes": 4576,
+        "mirage_size_bytes": 4720,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 24.82,
+          "bool_arith_expansion_pct": 119.05
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 7,
@@ -2284,11 +2531,74 @@
         }
       },
       {
+        "kernel": "auth_license_mod.c",
+        "category": "auth",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 4576,
+        "mirage_size_bytes": 4688,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 19.57,
+          "bool_arith_expansion_pct": 90.0
+        },
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 15,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 3,
+            "bitwise": 3,
+            "branches": 0,
+            "cmps": 2,
+            "mem_ops": 0
+          },
+          "mirage_kernel": {
+            "ir_instructions": 33,
+            "ir_basic_blocks": 2,
+            "add_sub_mul": 6,
+            "bitwise": 12,
+            "branches": 2,
+            "cmps": 3,
+            "mem_ops": 2
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 27,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 4,
+            "bitwise": 11,
+            "branches": 0,
+            "cmps": 2,
+            "mem_ops": 2
+          },
+          "ir_expansion_survival_ratio": 0.667,
+          "expression_recovery_rate": 0.25,
+          "cfg_simplification_rate": 1.0
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1546,
+            "disasm_instructions": 138,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 20,
+            "unique_mnemonics": 40
+          },
+          "mirage": {
+            "text_section_bytes": 1662,
+            "disasm_instructions": 165,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 38,
+            "unique_mnemonics": 43
+          }
+        }
+      },
+      {
         "kernel": "auth_mask_pin.c",
         "category": "auth",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6248,
-        "mirage_size_bytes": 6392,
+        "baseline_size_bytes": 4528,
+        "mirage_size_bytes": 4672,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 28.8,
+          "bool_arith_expansion_pct": 104.55
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 9,
@@ -2342,8 +2652,12 @@
         "kernel": "auth_otp_window.c",
         "category": "auth",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6392,
-        "mirage_size_bytes": 6504,
+        "baseline_size_bytes": 4672,
+        "mirage_size_bytes": 4784,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 15.34,
+          "bool_arith_expansion_pct": 115.79
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 20,
@@ -2397,8 +2711,12 @@
         "kernel": "auth_pin_hash.c",
         "category": "auth",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6200,
-        "mirage_size_bytes": 6280,
+        "baseline_size_bytes": 4480,
+        "mirage_size_bytes": 4560,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 14.53,
+          "bool_arith_expansion_pct": 68.75
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 7,
@@ -2452,8 +2770,12 @@
         "kernel": "auth_token_check.c",
         "category": "auth",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6264,
-        "mirage_size_bytes": 6392,
+        "baseline_size_bytes": 4544,
+        "mirage_size_bytes": 4672,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 22.14,
+          "bool_arith_expansion_pct": 95.24
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 7,
@@ -2507,8 +2829,12 @@
         "kernel": "cipher_arx_mix.c",
         "category": "cipher",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6328,
-        "mirage_size_bytes": 6728,
+        "baseline_size_bytes": 4608,
+        "mirage_size_bytes": 5008,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 66.22,
+          "bool_arith_expansion_pct": 153.06
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 50,
@@ -2562,8 +2888,12 @@
         "kernel": "cipher_chacha_qr.c",
         "category": "cipher",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6264,
-        "mirage_size_bytes": 6408,
+        "baseline_size_bytes": 4544,
+        "mirage_size_bytes": 4688,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 30.23,
+          "bool_arith_expansion_pct": 132.0
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 16,
@@ -2617,8 +2947,12 @@
         "kernel": "cipher_feistel_mix.c",
         "category": "cipher",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6336,
-        "mirage_size_bytes": 6608,
+        "baseline_size_bytes": 4608,
+        "mirage_size_bytes": 4880,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 45.27,
+          "bool_arith_expansion_pct": 148.65
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 32,
@@ -2672,8 +3006,12 @@
         "kernel": "cipher_lfsr_stream.c",
         "category": "cipher",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6352,
-        "mirage_size_bytes": 6672,
+        "baseline_size_bytes": 4624,
+        "mirage_size_bytes": 4944,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 52.63,
+          "bool_arith_expansion_pct": 155.26
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 58,
@@ -2724,11 +3062,74 @@
         }
       },
       {
+        "kernel": "cipher_present_sbox.c",
+        "category": "cipher",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 4576,
+        "mirage_size_bytes": 4640,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 12.59,
+          "bool_arith_expansion_pct": 50.0
+        },
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 63,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 0,
+            "bitwise": 30,
+            "branches": 0,
+            "cmps": 0,
+            "mem_ops": 16
+          },
+          "mirage_kernel": {
+            "ir_instructions": 74,
+            "ir_basic_blocks": 2,
+            "add_sub_mul": 3,
+            "bitwise": 32,
+            "branches": 2,
+            "cmps": 1,
+            "mem_ops": 18
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 66,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 0,
+            "bitwise": 30,
+            "branches": 0,
+            "cmps": 0,
+            "mem_ops": 18
+          },
+          "ir_expansion_survival_ratio": 0.273,
+          "expression_recovery_rate": 1.0,
+          "cfg_simplification_rate": 1.0
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1544,
+            "disasm_instructions": 135,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 22,
+            "unique_mnemonics": 36
+          },
+          "mirage": {
+            "text_section_bytes": 1612,
+            "disasm_instructions": 152,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 33,
+            "unique_mnemonics": 37
+          }
+        }
+      },
+      {
         "kernel": "cipher_rc4_step.c",
         "category": "cipher",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6312,
-        "mirage_size_bytes": 6552,
+        "baseline_size_bytes": 4592,
+        "mirage_size_bytes": 4832,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 41.67,
+          "bool_arith_expansion_pct": 73.17
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 37,
@@ -2782,8 +3183,12 @@
         "kernel": "cipher_speck_round.c",
         "category": "cipher",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6336,
-        "mirage_size_bytes": 6576,
+        "baseline_size_bytes": 4608,
+        "mirage_size_bytes": 4848,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 41.5,
+          "bool_arith_expansion_pct": 128.21
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 37,
@@ -2837,8 +3242,12 @@
         "kernel": "cipher_tea_round.c",
         "category": "cipher",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6248,
-        "mirage_size_bytes": 6408,
+        "baseline_size_bytes": 4528,
+        "mirage_size_bytes": 4688,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 32.03,
+          "bool_arith_expansion_pct": 132.0
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 18,
@@ -2892,8 +3301,12 @@
         "kernel": "cipher_xtea.c",
         "category": "cipher",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6352,
-        "mirage_size_bytes": 6512,
+        "baseline_size_bytes": 4608,
+        "mirage_size_bytes": 4768,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 29.08,
+          "bool_arith_expansion_pct": 106.9
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 37,
@@ -2944,11 +3357,74 @@
         }
       },
       {
+        "kernel": "cipher_xxtea_step.c",
+        "category": "cipher",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 4544,
+        "mirage_size_bytes": 4672,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 24.03,
+          "bool_arith_expansion_pct": 104.55
+        },
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 13,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 3,
+            "bitwise": 9,
+            "branches": 0,
+            "cmps": 0,
+            "mem_ops": 0
+          },
+          "mirage_kernel": {
+            "ir_instructions": 41,
+            "ir_basic_blocks": 2,
+            "add_sub_mul": 10,
+            "bitwise": 24,
+            "branches": 2,
+            "cmps": 1,
+            "mem_ops": 2
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 25,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 3,
+            "bitwise": 18,
+            "branches": 0,
+            "cmps": 0,
+            "mem_ops": 2
+          },
+          "ir_expansion_survival_ratio": 0.429,
+          "expression_recovery_rate": 0.591,
+          "cfg_simplification_rate": 1.0
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1516,
+            "disasm_instructions": 129,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 22,
+            "unique_mnemonics": 34
+          },
+          "mirage": {
+            "text_section_bytes": 1640,
+            "disasm_instructions": 160,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 45,
+            "unique_mnemonics": 38
+          }
+        }
+      },
+      {
         "kernel": "hash_adler_step.c",
         "category": "hash",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6216,
-        "mirage_size_bytes": 6328,
+        "baseline_size_bytes": 4496,
+        "mirage_size_bytes": 4608,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 21.49,
+          "bool_arith_expansion_pct": 95.24
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 13,
@@ -3002,8 +3478,12 @@
         "kernel": "hash_crc16_step.c",
         "category": "hash",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6312,
-        "mirage_size_bytes": 6472,
+        "baseline_size_bytes": 4592,
+        "mirage_size_bytes": 4752,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 24.83,
+          "bool_arith_expansion_pct": 108.7
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 42,
@@ -3054,11 +3534,74 @@
         }
       },
       {
+        "kernel": "hash_crc32_step.c",
+        "category": "hash",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 4608,
+        "mirage_size_bytes": 4752,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 23.13,
+          "bool_arith_expansion_pct": 127.27
+        },
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 43,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 0,
+            "bitwise": 26,
+            "branches": 0,
+            "cmps": 8,
+            "mem_ops": 0
+          },
+          "mirage_kernel": {
+            "ir_instructions": 72,
+            "ir_basic_blocks": 2,
+            "add_sub_mul": 12,
+            "bitwise": 37,
+            "branches": 2,
+            "cmps": 9,
+            "mem_ops": 2
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 62,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 8,
+            "bitwise": 34,
+            "branches": 0,
+            "cmps": 8,
+            "mem_ops": 2
+          },
+          "ir_expansion_survival_ratio": 0.655,
+          "expression_recovery_rate": 0.304,
+          "cfg_simplification_rate": 1.0
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1576,
+            "disasm_instructions": 147,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 22,
+            "unique_mnemonics": 36
+          },
+          "mirage": {
+            "text_section_bytes": 1720,
+            "disasm_instructions": 181,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 50,
+            "unique_mnemonics": 39
+          }
+        }
+      },
+      {
         "kernel": "hash_djb2.c",
         "category": "hash",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6216,
-        "mirage_size_bytes": 6312,
+        "baseline_size_bytes": 4496,
+        "mirage_size_bytes": 4592,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 17.21,
+          "bool_arith_expansion_pct": 75.0
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 11,
@@ -3112,8 +3655,12 @@
         "kernel": "hash_elf.c",
         "category": "hash",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6192,
-        "mirage_size_bytes": 6272,
+        "baseline_size_bytes": 4480,
+        "mirage_size_bytes": 4560,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 15.38,
+          "bool_arith_expansion_pct": 66.67
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 8,
@@ -3167,8 +3714,12 @@
         "kernel": "hash_fnv1a.c",
         "category": "hash",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6216,
-        "mirage_size_bytes": 6312,
+        "baseline_size_bytes": 4496,
+        "mirage_size_bytes": 4592,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 18.03,
+          "bool_arith_expansion_pct": 88.24
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 7,
@@ -3219,11 +3770,74 @@
         }
       },
       {
+        "kernel": "hash_fnv64_fold.c",
+        "category": "hash",
+        "behaviour_preserved": true,
+        "baseline_size_bytes": 4512,
+        "mirage_size_bytes": 4624,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 21.6,
+          "bool_arith_expansion_pct": 105.56
+        },
+        "ir_stages": {
+          "baseline_kernel": {
+            "ir_instructions": 8,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 3,
+            "bitwise": 4,
+            "branches": 0,
+            "cmps": 0,
+            "mem_ops": 0
+          },
+          "mirage_kernel": {
+            "ir_instructions": 26,
+            "ir_basic_blocks": 2,
+            "add_sub_mul": 8,
+            "bitwise": 11,
+            "branches": 2,
+            "cmps": 1,
+            "mem_ops": 2
+          },
+          "post_opt_o3_recovery_kernel": {
+            "ir_instructions": 16,
+            "ir_basic_blocks": 1,
+            "add_sub_mul": 4,
+            "bitwise": 8,
+            "branches": 0,
+            "cmps": 0,
+            "mem_ops": 2
+          },
+          "ir_expansion_survival_ratio": 0.444,
+          "expression_recovery_rate": 0.583,
+          "cfg_simplification_rate": 1.0
+        },
+        "disassembly": {
+          "baseline": {
+            "text_section_bytes": 1488,
+            "disasm_instructions": 125,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 18,
+            "unique_mnemonics": 33
+          },
+          "mirage": {
+            "text_section_bytes": 1604,
+            "disasm_instructions": 152,
+            "disasm_branches": 15,
+            "boolean_arith_instructions": 37,
+            "unique_mnemonics": 37
+          }
+        }
+      },
+      {
         "kernel": "hash_jenkins_oat.c",
         "category": "hash",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6248,
-        "mirage_size_bytes": 6376,
+        "baseline_size_bytes": 4528,
+        "mirage_size_bytes": 4656,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 27.2,
+          "bool_arith_expansion_pct": 85.19
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 20,
@@ -3277,8 +3891,12 @@
         "kernel": "hash_murmur_step.c",
         "category": "hash",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6216,
-        "mirage_size_bytes": 6312,
+        "baseline_size_bytes": 4496,
+        "mirage_size_bytes": 4592,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 19.17,
+          "bool_arith_expansion_pct": 82.35
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 9,
@@ -3332,8 +3950,12 @@
         "kernel": "hash_sdbm.c",
         "category": "hash",
         "behaviour_preserved": true,
-        "baseline_size_bytes": 6216,
-        "mirage_size_bytes": 6312,
+        "baseline_size_bytes": 4496,
+        "mirage_size_bytes": 4592,
+        "stripped_re_metrics": {
+          "instruction_expansion_pct": 19.17,
+          "bool_arith_expansion_pct": 88.24
+        },
         "ir_stages": {
           "baseline_kernel": {
             "ir_instructions": 10,

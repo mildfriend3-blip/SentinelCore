@@ -171,9 +171,9 @@ def evaluate_corpus() -> dict[str, Any]:
             )
             subprocess.run(["opt", "-passes=default<O3>", "-S", str(mir_ll), "-o", str(rec_ll)], check=True)
 
-            subprocess.run(["clang", "-O2", str(src), "-o", str(base_bin)], check=True)
+            subprocess.run(["clang", "-O2", "-s", str(src), "-o", str(base_bin)], check=True)
             subprocess.run(
-                ["clang", "-O2", f"-fpass-plugin={PLUGIN_PATH}", str(src), "-o", str(mir_bin)],
+                ["clang", "-O2", "-s", f"-fpass-plugin={PLUGIN_PATH}", str(src), "-o", str(mir_bin)],
                 check=True,
             )
 
@@ -196,6 +196,19 @@ def evaluate_corpus() -> dict[str, Any]:
             survived_bbs = max(rec_ir["ir_basic_blocks"] - base_ir["ir_basic_blocks"], 0)
             cfg_simplification_rate = round(max(0.0, 1.0 - (survived_bbs / added_bbs)), 3)
 
+            base_disasm = analyze_binary(base_bin)
+            mir_disasm = analyze_binary(mir_bin)
+            stripped_insn_exp = round(
+                ((mir_disasm["disasm_instructions"] - base_disasm["disasm_instructions"])
+                 / max(base_disasm["disasm_instructions"], 1)) * 100.0,
+                2,
+            )
+            stripped_arith_exp = round(
+                ((mir_disasm["boolean_arith_instructions"] - base_disasm["boolean_arith_instructions"])
+                 / max(base_disasm["boolean_arith_instructions"], 1)) * 100.0,
+                2,
+            )
+
             records.append(
                 {
                     "kernel": src.name,
@@ -203,6 +216,10 @@ def evaluate_corpus() -> dict[str, Any]:
                     "behaviour_preserved": base_out == mir_out,
                     "baseline_size_bytes": base_bin.stat().st_size,
                     "mirage_size_bytes": mir_bin.stat().st_size,
+                    "stripped_re_metrics": {
+                        "instruction_expansion_pct": stripped_insn_exp,
+                        "bool_arith_expansion_pct": stripped_arith_exp,
+                    },
                     "ir_stages": {
                         "baseline_kernel": base_ir,
                         "mirage_kernel": mir_ir,
@@ -212,8 +229,8 @@ def evaluate_corpus() -> dict[str, Any]:
                         "cfg_simplification_rate": cfg_simplification_rate,
                     },
                     "disassembly": {
-                        "baseline": analyze_binary(base_bin),
-                        "mirage": analyze_binary(mir_bin),
+                        "baseline": base_disasm,
+                        "mirage": mir_disasm,
                     },
                     "_base_vec": _kernel_feature_vector(base_ir),
                     "_mir_vec": _kernel_feature_vector(mir_ir),
@@ -254,9 +271,11 @@ def evaluate_corpus() -> dict[str, Any]:
     avg_survival = round(sum(r["ir_stages"]["ir_expansion_survival_ratio"] for r in records) / max(n, 1), 3)
     avg_expr_recovery = round(sum(r["ir_stages"]["expression_recovery_rate"] for r in records) / max(n, 1), 3)
     avg_cfg_simplification = round(sum(r["ir_stages"]["cfg_simplification_rate"] for r in records) / max(n, 1), 3)
+    avg_stripped_insn_exp = round(sum(r["stripped_re_metrics"]["instruction_expansion_pct"] for r in records) / max(n, 1), 2)
+    avg_stripped_arith_exp = round(sum(r["stripped_re_metrics"]["bool_arith_expansion_pct"] for r in records) / max(n, 1), 2)
     nc = summary_models["nearest_centroid"]
     return {
-        "evaluation": "MirageCC v0.7 Multi-Classifier & De-obfuscation Recovery Evaluation",
+        "evaluation": "MirageCC v0.8 Multi-Classifier, Stripped-Binary & De-obfuscation Evaluation",
         "corpus_size": n,
         "all_behaviours_preserved": all(r["behaviour_preserved"] for r in records),
         "baseline_classifier_accuracy": nc["baseline_accuracy"],
@@ -267,12 +286,14 @@ def evaluate_corpus() -> dict[str, Any]:
         "avg_post_o3_ir_survival_ratio": avg_survival,
         "avg_expression_recovery_rate": avg_expr_recovery,
         "avg_cfg_simplification_rate": avg_cfg_simplification,
+        "avg_stripped_binary_instruction_expansion_pct": avg_stripped_insn_exp,
+        "avg_stripped_binary_bool_arith_expansion_pct": avg_stripped_arith_exp,
         "methodology_note": (
-            "Evaluates 32 labeled C kernels across 4 categories (algo, auth, cipher, hash) with 3 independent "
-            "leave-one-out classifiers (NearestCentroid, kNN-3, GaussianNB) and LLVM opt -O3 expression/CFG "
-            "recovery workflows. Caveat: accuracy degradation on structural IR classifiers demonstrates "
-            "feature-distribution shift, not resistance against human analysts, interactive decompilers "
-            "(Ghidra/IDA), or AI reverse-engineering agents."
+            "Evaluates 40 labeled C kernels across 4 categories (algo, auth, cipher, hash) with 3 independent "
+            "leave-one-out classifiers (NearestCentroid, kNN-3, GaussianNB), LLVM opt -O3 expression/CFG "
+            "recovery workflows, and stripped-symbol (-s) ELF disassembly expansion. Caveat: accuracy shifts "
+            "on structural IR classifiers demonstrate feature-distribution shift, not resistance against human "
+            "analysts, interactive decompilers (Ghidra/IDA), or AI reverse-engineering agents."
         ),
         "kernels": records,
     }

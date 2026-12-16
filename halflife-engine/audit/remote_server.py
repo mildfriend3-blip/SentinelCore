@@ -1,21 +1,41 @@
-"""Reference append-only HTTP checkpoint server enforcing Bearer auth & Idempotency-Key."""
+"""Persistent append-only HTTP checkpoint server enforcing Bearer auth & Idempotency-Key."""
 
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 
 class IdempotentCheckpointStore:
-    """Thread-safe append-only store enforcing unique seq & Idempotency-Key semantics."""
+    """SQLite-backed append-only store enforcing unique seq & Idempotency-Key across restarts."""
 
-    def __init__(self) -> None:
+    def __init__(self, db_path: str | Path = ":memory:") -> None:
         self._lock = threading.Lock()
-        self.entries: list[dict[str, Any]] = []
-        self._by_seq: dict[int, dict[str, Any]] = {}
-        self._by_idem_key: dict[str, dict[str, Any]] = {}
+        self.db_path = str(db_path)
+        if self.db_path != ":memory:":
+            Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self.conn.execute("PRAGMA journal_mode = WAL;")
+        self.conn.execute("PRAGMA synchronous = FULL;")
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS remote_checkpoints (
+                seq INTEGER PRIMARY KEY,
+                entry_hash TEXT NOT NULL,
+                idempotency_key TEXT UNIQUE NOT NULL,
+                payload_json TEXT NOT NULL
+            )
+            """
+        )
+        self.conn.commit()
+
+    def close(self) -> None:
+        with self._lock:
+            self.conn.close()
 
     def put(self, cp: dict[str, Any], idem_key: str | None) -> tuple[int, dict[str, Any]]:
         if not idem_key:
@@ -26,32 +46,48 @@ class IdempotentCheckpointStore:
         entry_hash = cp["entry_hash"]
 
         with self._lock:
-            if idem_key in self._by_idem_key:
-                prev = self._by_idem_key[idem_key]
-                if int(prev["seq"]) == seq and prev["entry_hash"] == entry_hash:
+            by_key = self.conn.execute(
+                "SELECT seq, entry_hash FROM remote_checkpoints WHERE idempotency_key = ?",
+                (idem_key,),
+            ).fetchone()
+            if by_key:
+                if int(by_key[0]) == seq and by_key[1] == entry_hash:
                     return 200, {"status": "idempotent_replay", "seq": seq}
                 return 409, {"error": "Idempotency-Key reused with different payload"}
 
-            if seq in self._by_seq:
-                existing = self._by_seq[seq]
-                if existing["entry_hash"] == entry_hash:
-                    self._by_idem_key[idem_key] = existing
+            by_seq = self.conn.execute(
+                "SELECT entry_hash FROM remote_checkpoints WHERE seq = ?",
+                (seq,),
+            ).fetchone()
+            if by_seq:
+                if by_seq[0] == entry_hash:
                     return 200, {"status": "duplicate_accepted", "seq": seq}
                 return 409, {"error": f"Conflicting entry_hash for seq={seq}"}
 
-            self.entries.append(cp)
-            self._by_seq[seq] = cp
-            self._by_idem_key[idem_key] = cp
+            self.conn.execute(
+                """
+                INSERT INTO remote_checkpoints (seq, entry_hash, idempotency_key, payload_json)
+                VALUES (?, ?, ?, ?)
+                """,
+                (seq, entry_hash, idem_key, json.dumps(cp)),
+            )
+            self.conn.commit()
             return 201, {"status": "appended", "seq": seq}
 
     def list_all(self) -> list[dict[str, Any]]:
         with self._lock:
-            return list(self.entries)
+            rows = self.conn.execute(
+                "SELECT payload_json FROM remote_checkpoints ORDER BY seq ASC"
+            ).fetchall()
+        return [json.loads(r[0]) for r in rows]
 
 
-def start_reference_checkpoint_server(auth_token: str) -> tuple[ThreadingHTTPServer, IdempotentCheckpointStore, threading.Thread]:
-    """Start a reference append-only HTTP checkpoint server on an ephemeral localhost port."""
-    store = IdempotentCheckpointStore()
+def start_reference_checkpoint_server(
+    auth_token: str,
+    db_path: str | Path = ":memory:",
+) -> tuple[ThreadingHTTPServer, IdempotentCheckpointStore, threading.Thread]:
+    """Start a persistent append-only HTTP checkpoint server on an ephemeral localhost port."""
+    store = IdempotentCheckpointStore(db_path=db_path)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002

@@ -9,7 +9,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from core.fs_utils import fsync_dir
+from core.fs_utils import file_lock, fsync_dir
 
 
 class CheckpointConflictError(RuntimeError):
@@ -41,6 +41,7 @@ class FileCheckpointSink(CheckpointSink):
     def __init__(self, path: Path, protected_dirs: tuple[Path, ...] = ()) -> None:
         self.path = path.resolve()
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.lock_path = self.path.with_name(f".{self.path.name}.lock")
         self.location = str(self.path)
         parent = self.path.parent
         self.is_independent = all(parent != d.resolve() for d in protected_dirs)
@@ -48,23 +49,7 @@ class FileCheckpointSink(CheckpointSink):
     def exists(self) -> bool:
         return self.path.exists()
 
-    def append(self, checkpoint: dict[str, Any]) -> None:
-        seq = int(checkpoint["seq"])
-        entry_hash = checkpoint["entry_hash"]
-        for existing in self.fetch_all():
-            if int(existing["seq"]) == seq:
-                if existing["entry_hash"] == entry_hash:
-                    return  # Idempotent retry: exact checkpoint already persisted
-                raise CheckpointConflictError(
-                    f"Conflicting checkpoint at seq={seq}: existing={existing['entry_hash']} new={entry_hash}"
-                )
-        with self.path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(checkpoint) + "\n")
-            fh.flush()
-            os.fsync(fh.fileno())
-        fsync_dir(self.path.parent)
-
-    def fetch_all(self) -> list[dict[str, Any]]:
+    def _read_unlocked(self) -> list[dict[str, Any]]:
         if not self.path.exists():
             return []
         entries = []
@@ -72,6 +57,27 @@ class FileCheckpointSink(CheckpointSink):
             if line.strip():
                 entries.append(json.loads(line))
         return entries
+
+    def append(self, checkpoint: dict[str, Any]) -> None:
+        seq = int(checkpoint["seq"])
+        entry_hash = checkpoint["entry_hash"]
+        with file_lock(self.lock_path, exclusive=True):
+            for existing in self._read_unlocked():
+                if int(existing["seq"]) == seq:
+                    if existing["entry_hash"] == entry_hash:
+                        return  # Idempotent retry: exact checkpoint already persisted
+                    raise CheckpointConflictError(
+                        f"Conflicting checkpoint at seq={seq}: existing={existing['entry_hash']} new={entry_hash}"
+                    )
+            with self.path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(checkpoint) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            fsync_dir(self.path.parent)
+
+    def fetch_all(self) -> list[dict[str, Any]]:
+        with file_lock(self.lock_path, exclusive=False):
+            return self._read_unlocked()
 
 
 class RemoteAppendCheckpointSink(CheckpointSink):

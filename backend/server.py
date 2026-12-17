@@ -155,7 +155,7 @@ def allowed_cors_origins() -> set[str]:
 
 
 class SentinelHandler(BaseHTTPRequestHandler):
-    server_version = "SentinelCore/1.6.0"
+    server_version = "SentinelCore/2.0.0-rc.1"
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         if os.environ.get("SENTINELCORE_QUIET") != "1":
@@ -333,7 +333,7 @@ class SentinelHandler(BaseHTTPRequestHandler):
             self._send_json(
                 {
                     "status": "ok",
-                    "version": "1.6.0",
+                    "version": "2.0.0-rc.1",
                     "auth_required": True,
                     "production_mode": AUTH.production_mode,
                     "oidc_configured": AUTH.oidc_verifier is not None,

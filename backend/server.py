@@ -602,7 +602,7 @@ def main() -> None:
     port = int(os.environ.get("SENTINELCORE_PORT", "8080"))
     validate_startup_security_config(host=host, production_mode=AUTH.production_mode)
     server = ThreadingHTTPServer((host, port), SentinelHandler)
-    print(f"SentinelCore Control Center v1.6.0 listening on http://{host}:{port}")
+    print(f"SentinelCore Control Center v2.0.0-rc.1 listening on http://{host}:{port}")
     if host not in ("127.0.0.1", "localhost", "::1") and os.environ.get("SENTINELCORE_TLS_TERMINATED") != "1":
         print("[Warning] Bound to non-loopback host without TLS termination flag; place behind deploy/Caddyfile.")
     if AUTH.bootstrap_admin_token:

@@ -3,25 +3,28 @@
   "provenance": {
     "os": "Android",
     "machine": "aarch64",
+    "cpu_model": "Cortex-A55",
     "cpu_count": 8,
+    "load_average_1m_5m_15m": null,
     "python_version": "3.14.10",
     "clang_version": "clang version 21.1.8",
-    "git_commit": "04b1730a34b5b0b09b5c249d0972d2158e241378",
+    "llvm_version": "21.1.8",
+    "git_commit": "0d217e1ffbd32446eef503c27281d255c0458bb2",
     "git_core_dirty": false,
-    "source_tree_sha256": "ef4711388dcc9d3248015fd6e7550ea65e6d45981c6c547509665390d0051682",
+    "source_tree_sha256": "1306cd80ebf41d7aab0809f7c126c25e55d6436172d830eca061cb84f4b6cd70",
     "ci_run_id": null,
-    "generated_at_utc": "2026-12-17T05:22:59Z"
+    "generated_at_utc": "2026-12-17T06:12:45Z"
   },
   "artifacts_sha256": {
-    "benchmarks/latest_results.json": "2761bb798f3989960d83ca90ba2f2bdd62579dc2e953f0a8218d4c67c1ee0cfa",
-    "dashboard/benchmarks.json": "2761bb798f3989960d83ca90ba2f2bdd62579dc2e953f0a8218d4c67c1ee0cfa",
-    "docs/benchmark-report.md": "80ea82ddc06dc90ede6ac91cba36241da54fbe65a01b6ef0c6a8c1e2204e0448"
+    "benchmarks/latest_results.json": "ebc7996181c89b57addd3085fd626be7d69776b9039311344acf9d322c4fa0cd",
+    "dashboard/benchmarks.json": "ebc7996181c89b57addd3085fd626be7d69776b9039311344acf9d322c4fa0cd",
+    "docs/benchmark-report.md": "87f22cdec75d2cd3d279f3e184b71477a636ab8dc352937a327702e3af0464b1"
   },
   "signature": {
     "algorithm": "Ed25519",
     "key_origin": "ephemeral-run-ed25519",
     "trust_level": "local-integrity-only (verify CI run via `gh attestation verify`)",
-    "ed25519_public_key_hex": "83cb1bb5115790712437ace313c2a8d6cfc1ef3fd4834b4d5a9260ae4bceb176",
-    "signature_hex": "242ecc914a15d73c87a6ee038eedc913918de6c42a27c8ae8e4b33c5a74b7d99b060ed3257ebaf601b47c3d2118e44298373028e2848f8ba77f8cbb56338920b"
+    "ed25519_public_key_hex": "a3b1c1cd958cc820c74f2fecc09fe669b12871799ef37bee0ddecec3af151c81",
+    "signature_hex": "255f951f122edb8e3aefa4dc7f9d9b6d1a904877ffa6beeaaedff5480c1ad37c00057e362ca4c72507849b3fe0ac92df6e71460fcc0193f0dcb4ed01c79b870c"
   }
 }

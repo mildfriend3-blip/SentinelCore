@@ -1,4 +1,4 @@
-# SentinelCore v1.5.2 Security Review: Authentication, Key Custody & Deployment
+# SentinelCore v1.5.3 Security Review: Authentication, Key Custody & Deployment
 
 This document reviews SentinelCore's security boundaries across authentication, cryptographic key custody, audit checkpoint durability, and deployment topology, distinguishing **verified controls** from **known operational gaps**.
 

@@ -100,7 +100,7 @@ public:
     // 2. Seed self-recursive and mutually recursive functions (cycles in static call graph).
     // 3. Fixed-point propagate reachability through direct and conservative indirect call edges.
     std::map<const Function *, std::vector<const Function *>> callGraph;
-    std::map<const Function *, std::vector<const FunctionType *>> indirectCallTypes;
+    std::map<const Function *, std::vector<const CallBase *>> indirectCallSites;
     std::set<const Function *> addressTakenFns;
     std::set<const Function *> calledInLoop;
 
@@ -122,20 +122,35 @@ public:
       return nullptr;
     };
 
-    auto isIndirectTargetCompatible = [](const FunctionType *CallFT, const Function *Candidate) -> bool {
-      if (!CallFT || !Candidate || !Candidate->hasAddressTaken())
+    auto isIndirectTargetCompatible = [](const CallBase *CB, const Function *Candidate) -> bool {
+      if (!CB || !Candidate || !Candidate->hasAddressTaken())
         return false;
+      if (CB->getCallingConv() != Candidate->getCallingConv())
+        return false;
+
+      const FunctionType *CallFT = CB->getFunctionType();
       const FunctionType *CandFT = Candidate->getFunctionType();
+      if (!CallFT || !CandFT)
+        return false;
       if (CallFT->getReturnType() != CandFT->getReturnType())
         return false;
-      if (CandFT->isVarArg())
-        return CallFT->getNumParams() >= CandFT->getNumParams();
-      if (CallFT->isVarArg())
-        return CallFT->getNumParams() == CandFT->getNumParams();
+
+      // Separate variadic vs fixed-arity call sites strictly; reject cross-mismatch.
+      if (CallFT->isVarArg() != CandFT->isVarArg())
+        return false;
       if (CallFT->getNumParams() != CandFT->getNumParams())
         return false;
-      for (unsigned i = 0; i < CallFT->getNumParams(); i++) {
+      if (!CallFT->isVarArg() && CB->arg_size() != CandFT->getNumParams())
+        return false;
+      if (CallFT->isVarArg() && CB->arg_size() < CandFT->getNumParams())
+        return false;
+
+      for (unsigned i = 0; i < CandFT->getNumParams(); i++) {
         if (CallFT->getParamType(i) != CandFT->getParamType(i))
+          return false;
+        if (CB->paramHasAttr(i, Attribute::StructRet) != Candidate->hasParamAttribute(i, Attribute::StructRet))
+          return false;
+        if (CB->paramHasAttr(i, Attribute::ByVal) != Candidate->hasParamAttribute(i, Attribute::ByVal))
           return false;
       }
       return true;
@@ -161,12 +176,11 @@ public:
               calledInLoop.insert(Callee);
             }
           } else {
-            // Indirect / function-pointer / unknown call target scoped by call-site FunctionType
-            const FunctionType *CallFT = CB->getFunctionType();
-            indirectCallTypes[&F].push_back(CallFT);
+            // Indirect / function-pointer / unknown call target scoped by call-site signature, CC, and ABI attrs
+            indirectCallSites[&F].push_back(CB);
             if (inNaturalLoop) {
               for (const Function *AddrFn : addressTakenFns) {
-                if (isIndirectTargetCompatible(CallFT, AddrFn)) {
+                if (isIndirectTargetCompatible(CB, AddrFn)) {
                   calledInLoop.insert(AddrFn);
                 }
               }
@@ -204,7 +218,7 @@ public:
       }
     }
 
-    // Fixed-point transitive propagation: callees of hot functions (direct or signature-matched indirect) are hot.
+    // Fixed-point transitive propagation: callees of hot functions (direct or compatible indirect) are hot.
     {
       std::queue<const Function *> work;
       for (const Function *Hot : calledInLoop) {
@@ -218,11 +232,11 @@ public:
             work.push(Next);
           }
         }
-        auto it = indirectCallTypes.find(Cur);
-        if (it != indirectCallTypes.end()) {
-          for (const FunctionType *CallFT : it->second) {
+        auto it = indirectCallSites.find(Cur);
+        if (it != indirectCallSites.end()) {
+          for (const CallBase *CB : it->second) {
             for (const Function *AddrFn : addressTakenFns) {
-              if (isIndirectTargetCompatible(CallFT, AddrFn) && calledInLoop.insert(AddrFn).second) {
+              if (isIndirectTargetCompatible(CB, AddrFn) && calledInLoop.insert(AddrFn).second) {
                 work.push(AddrFn);
               }
             }

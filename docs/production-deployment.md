@@ -1,4 +1,4 @@
-# SentinelCore v1.5.2 Production Deployment & Recovery Guide
+# SentinelCore v1.5.3 Production Deployment & Recovery Guide
 
 This guide documents production configuration for **HalfLifeFS**, **Control Center Auth**, and **MirageCC**. Always verify TLS termination, key custody boundaries, and backup/recovery procedures before deploying outside local development.
 

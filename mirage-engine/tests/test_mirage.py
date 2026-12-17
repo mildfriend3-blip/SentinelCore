@@ -367,6 +367,106 @@ int main(void) {
             overhead_pct = ((int_m["median_ms"] - int_b["median_ms"]) / max(int_b["median_ms"], 0.001)) * 100.0
             self.assertLessEqual(overhead_pct, 15.0, msg=f"Hot indirect workload overhead exceeded +15%: {overhead_pct:.2f}%")
 
+    def test_variadic_indirect_call_signature_precision_and_abi_checks(self) -> None:
+        # Compatible variadic hot_var_op(uint32_t, ...) called via variadic pointer in loop must be skipped,
+        # while mismatched variadic fixed-param types and non-variadic same-return cold functions stay protected.
+        c_src = r"""
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+
+typedef uint32_t (*hot_var_t)(uint32_t, ...);
+typedef uint32_t (*cold_var_ptr_t)(const char *, ...);
+typedef uint32_t (*cold_var_extra_t)(uint32_t, uint64_t, ...);
+typedef uint32_t (*cold_fixed_t)(uint32_t, uint32_t);
+
+__attribute__((noinline))
+static uint32_t hot_var_op(uint32_t a, ...) {
+    va_list ap;
+    va_start(ap, a);
+    uint32_t b = va_arg(ap, uint32_t);
+    va_end(ap);
+    return (a ^ b) + 0x45D9F3Bu;
+}
+
+__attribute__((noinline))
+static uint32_t cold_var_ptr(const char *tag, ...) {
+    va_list ap;
+    va_start(ap, tag);
+    uint32_t k = va_arg(ap, uint32_t);
+    va_end(ap);
+    return ((uint32_t)tag[0] + k) ^ 0x13579BDFu;
+}
+
+__attribute__((noinline))
+static uint32_t cold_var_extra(uint32_t a, uint64_t extra, ...) {
+    va_list ap;
+    va_start(ap, extra);
+    uint32_t c = va_arg(ap, uint32_t);
+    va_end(ap);
+    return ((a ^ (uint32_t)extra) + c) - 0x2468ACE1u;
+}
+
+__attribute__((noinline))
+static uint32_t cold_fixed_op(uint32_t a, uint32_t b) {
+    return (a + b) ^ 0xCAFEBABEu;
+}
+
+int main(void) {
+    volatile hot_var_t hot_fp = hot_var_op;
+    uint32_t acc = 0x11223344u;
+    for (uint32_t i = 0; i < 500000u; i++) {
+        acc = hot_fp(acc, i);
+    }
+
+    volatile cold_var_ptr_t c1 = cold_var_ptr;
+    volatile cold_var_extra_t c2 = cold_var_extra;
+    volatile cold_fixed_t c3 = cold_fixed_op;
+    uint32_t out = c1("S", acc) ^ c2(acc, 0x9988776655443322ULL, 7u) ^ c3(acc, 13u);
+    printf("var_prec=%08x:%08x\n", acc, out);
+    return 0;
+}
+"""
+        plugin = MIRAGE_DIR / "libMirageCC.so"
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            src = td_path / "var_prec.c"
+            src.write_text(c_src, encoding="utf-8")
+            base_bin = td_path / "var_base"
+            bal_bin = td_path / "var_bal"
+            bal_ll = td_path / "var_bal.ll"
+
+            subprocess.run(["clang", "-O2", str(src), "-o", str(base_bin)], check=True)
+            env_bal = dict(os.environ)
+            env_bal["MIRAGE_PROFILE"] = "balanced"
+            subprocess.run(
+                ["clang", "-O2", f"-fpass-plugin={plugin}", str(src), "-S", "-emit-llvm", "-o", str(bal_ll)],
+                env=env_bal,
+                check=True,
+            )
+            subprocess.run(["opt", "-passes=verify", str(bal_ll), "-disable-output"], check=True)
+            subprocess.run(
+                ["clang", "-O2", f"-fpass-plugin={plugin}", str(src), "-o", str(bal_bin)],
+                env=env_bal,
+                check=True,
+            )
+
+            out_base = subprocess.run([str(base_bin)], capture_output=True, text=True, check=True).stdout.strip()
+            out_bal = subprocess.run([str(bal_bin)], capture_output=True, text=True, check=True).stdout.strip()
+            self.assertEqual(out_base, out_bal)
+
+            ll_txt = bal_ll.read_text(encoding="utf-8")
+            m_hot = re.search(r"^define [^{\n]*@hot_var_op\(.*?^\}", ll_txt, flags=re.MULTILINE | re.DOTALL)
+            self.assertIsNotNone(m_hot)
+            assert m_hot is not None
+            self.assertNotIn("store volatile", m_hot.group(0), msg="Compatible variadic hot callee was not skipped")
+
+            for cold_fn in ("@cold_var_ptr", "@cold_var_extra", "@cold_fixed_op"):
+                m_c = re.search(rf"^define [^{{\n]*{re.escape(cold_fn)}\(.*?^\}}", ll_txt, flags=re.MULTILINE | re.DOTALL)
+                self.assertIsNotNone(m_c, msg=f"Missing {cold_fn}")
+                assert m_c is not None
+                self.assertIn("store volatile", m_c.group(0), msg=f"Mismatched variadic/fixed {cold_fn} lost protection")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

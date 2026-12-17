@@ -192,6 +192,13 @@ def validate_jwks_url(url: str, *, allow_loopback_http: bool = True) -> str:
     return url.strip()
 
 
+def _create_jwks_ssl_context() -> ssl.SSLContext:
+    """Create a certificate-validating TLS context that rejects TLS versions below 1.2."""
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
 def _fetch_jwks_document(url: str, *, allow_loopback_http: bool = True) -> dict[str, Any]:
     """Fetch JWKS over a socket pinned to a validated IP, preventing DNS-rebinding TOCTOU."""
     parsed, addresses = _resolve_jwks_target(url, allow_loopback_http=allow_loopback_http)

@@ -85,6 +85,7 @@ class TestControlCenterAPI(unittest.TestCase):
         code, health, _ = self._req("/api/health")
         self.assertEqual(code, 200)
         self.assertTrue(health["auth_required"])
+        self.assertEqual(health["version"], "2.0.0-rc.1")
 
         code, _, _ = self._req("/api/records")
         self.assertEqual(code, 401)

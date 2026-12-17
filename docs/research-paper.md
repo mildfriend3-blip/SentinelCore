@@ -19,18 +19,18 @@ SentinelCore pairs a cryptographic data-retention & tamper-evident audit engine 
    - All published numbers across `README.md`, `docs/threat-model.md`, `docs/research-paper.md`, and `docs/benchmark-report.md` are generated automatically from `benchmarks/latest_results.json` and guarded in CI by `benchmarks/test_doc_consistency.py`.
 
 <!-- BEGIN_CANONICAL_METRICS:RESEARCH_PAPER -->
-## 3. Observed Canonical Results (`Android` / `aarch64` / `clang version 21.1.8`, Clean Commit `42c72aa`, `ci_run_id=None`)
+## 3. Observed Canonical Results (`Android` / `aarch64` / `clang version 21.1.8`, Clean Commit `6d740df`, `ci_run_id=None`)
 Derived verbatim from [benchmarks/latest_results.json](../benchmarks/latest_results.json) (`source_tree_sha256=ef6bfd5bc1c4c507f0d13d93ce5811e01c703c3c65314cce39eb310c3b4f1997`). Local commits capture the host snapshot (`Android/aarch64`); GitHub Actions regenerates live `Linux/x86_64` + `Z3` + `radare2` numbers on GitHub Pages. Sub-percent negative `balanced` timing deltas reflect run-to-run measurement noise within stdev, not execution speedups.
 
 - **Fuzz & Formal IR Translation Validation:** `100 / 100` differential fuzz pairs, `nsw`/`nuw`/multi-edge PHI/loop IR tests (`test_llvm_ir_semantics.py`), and fail-closed Alive2-style Z3 IR refinement + path-coverage validation (`test_llvm_formal_translation.py`, strictly distinguishing `sat`/`unsat`/`unknown` across the restricted loop-free integer IR subset) preserved exact semantics.
 - **Workloads `full` vs `balanced` (`-O2`, `internal_clock_monotonic`):**
-  - `matrix_convolve.c` (`21.166ms` base, `N=30` paired): `+126.03%` (`full`) → **`+2.14%`** (`balanced`, paired 95% CI `[-5.36%, +7.78%]`, status `pass`, `39` hot ops skipped)
-  - `sha256_merkle_batch.c` (`22.869ms` base, `N=30` paired): `+128.87%` (`full`) → **`+6.04%`** (`balanced`, paired 95% CI `[-0.47%, +7.75%]`, status `pass`, `50` hot ops skipped)
-  - `spn_stream_cipher.c` (`13.733ms` base, `N=30` paired): `+22.38%` (`full`) → **`-0.15%`** (`balanced`, paired 95% CI `[-0.80%, +0.58%]`, status `pass`, `40` hot ops skipped)
-  - `xorshift_cipher.c` (`N=30` + 3 warmup): `+176.77%` (`full`) → **`+0.66%`** (`balanced`, `95% CI [9.168, 9.427]ms`, `13` hot ops skipped)
+  - `matrix_convolve.c` (`23.507ms` base, `N=30` paired): `+118.09%` (`full`) → **`+0.16%`** (`balanced`, paired 95% CI `[-0.81%, +2.55%]`, status `pass`, `39` hot ops skipped)
+  - `sha256_merkle_batch.c` (`23.597ms` base, `N=30` paired): `+124.42%` (`full`) → **`+0.52%`** (`balanced`, paired 95% CI `[-0.58%, +1.26%]`, status `pass`, `50` hot ops skipped)
+  - `spn_stream_cipher.c` (`13.73ms` base, `N=30` paired): `+20.74%` (`full`) → **`-0.15%`** (`balanced`, paired 95% CI `[-1.16%, +1.45%]`, status `pass`, `40` hot ops skipped)
+  - `xorshift_cipher.c` (`N=30` + 3 warmup): `+193.17%` (`full`) → **`+0.73%`** (`balanced`, `95% CI [9.228, 9.538]ms`, `13` hot ops skipped)
 - **40-Kernel Stripped-ELF, Constant Blinding & CFG Validation:**
   - Behaviour preservation: `40 / 40` (`100%`)
-  - Stripped ELF (`-s`) machine instructions / bool-arith expansion: `+95.89%` / `+340.97%`
+  - Stripped ELF (`-s`) machine instructions / bool-arith expansion: `+95.85%` / `+341.14%`
   - Stripped object native basic-block expansion / McCabe delta: **`+86.67%`** / `+0.05`
   - CFG Ground-Truth Validation vs `LLVM opt -passes=dot-cfg`: `+129.26%` IR BB expansion, `1.95` BB MAE, **Pearson `r=0.968`** across 80 graphs
   - 40-kernel constant exposure (`25` kernels with hex literals): **`0/50` (`0.0%`)** recovered statically (though symbolically recoverable from live shares in Z3)

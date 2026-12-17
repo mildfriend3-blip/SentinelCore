@@ -1,6 +1,10 @@
 # Explicit Technical Limitations & External Verification Boundaries
 
-This document states clearly what **SentinelCore (`v1.6.0`)** verifies in repository automation versus what it **does not claim** and what remains an **external operational gate**.
+This document states clearly what **SentinelCore (`v2.0.0-rc.1`)** verifies in repository automation versus what it **does not claim** and what remains an **external operational gate**.
+
+## 0. Release-Candidate Note
+
+The v2.0.0 candidate validates all JWKS DNS answers and pins each outbound connection to a validated IP, preventing a second hostname resolution at connect time. DNS errors, mixed public/private answers, redirects, and oversized responses fail closed. This does not replace network-level egress controls, an independent security review, or production deployment validation.
 
 ## 1. Security & Cryptography Boundaries
 

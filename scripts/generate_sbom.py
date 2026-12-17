@@ -36,7 +36,7 @@ def _dir_sha256(target: Path) -> str:
     return h.hexdigest()
 
 
-def build_sbom(version: str = "1.6.0") -> dict[str, Any]:
+def build_sbom(version: str = "2.0.0-rc.1") -> dict[str, Any]:
     components: list[dict[str, Any]] = []
     for rel, ctype, desc in TRACKED_COMPONENT_DIRS:
         p = ROOT / rel
@@ -52,7 +52,7 @@ def build_sbom(version: str = "1.6.0") -> dict[str, Any]:
             }
         )
 
-    for pkg in ("cryptography", "z3-solver", "boto3", "moto", "pip-audit"):
+    for pkg in ("cryptography", "fastapi", "uvicorn", "z3-solver", "boto3", "moto", "pip-audit"):
         try:
             ver = importlib.metadata.version(pkg)
             components.append(

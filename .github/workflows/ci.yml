@@ -88,6 +88,7 @@ jobs:
           python3 halflife-engine/tests/test_crash_subprocess.py
           python3 halflife-engine/tests/test_remote_resilience.py
           python3 halflife-engine/tests/test_stress_concurrency.py
+          python3 backend/test_jwks_ssrf.py
           python3 backend/test_api.py
           python3 scripts/backup_restore_drill.py
 

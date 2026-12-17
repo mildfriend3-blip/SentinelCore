@@ -131,28 +131,37 @@ def benchmark_sample(
                 return w_ov, i_ov, i_ov
             return w_ov, None, w_ov
 
+        def _stats_for(bw: dict, mw: dict, bi: dict | None, mi: dict | None) -> tuple[dict, dict, str]:
+            if bi is not None and mi is not None:
+                return bi, mi, f"internal_clock_monotonic (N={runs} measured, {warmup} warmup)"
+            return bw, mw, f"subprocess_wall_median (N={runs} measured, {warmup} warmup)"
+
+        base_stats, mir_stats, timing_source = _stats_for(base_wall, mir_wall, base_int, mir_int)
         wall_overhead_pct, int_overhead_pct, time_overhead_pct = _compute_overheads(base_wall, mir_wall, base_int, mir_int)
         repeat_run_triggered = False
         initial_overhead_pct: float | None = None
-        if profile in ("balanced", "selective", "low-overhead") and time_overhead_pct > 15.0:
-            # Repeat-run verification to distinguish transient OS scheduling jitter from persistent regression
+        base_cv = base_stats["stdev_ms"] / max(base_stats["mean_ms"], 0.001)
+        mir_cv = mir_stats["stdev_ms"] / max(mir_stats["mean_ms"], 0.001)
+        if profile in ("balanced", "selective", "low-overhead") and (
+            abs(time_overhead_pct) > 15.0 or base_cv > 0.15 or mir_cv > 0.15
+        ):
+            # Repeat-run verification to filter transient DVFS/big.LITTLE core-migration anomalies (both + and -)
             repeat_run_triggered = True
             initial_overhead_pct = time_overhead_pct
-            base_out2, base_rc2, base_cons2, base_wall2, base_int2 = _measure_runs(base_bin, runs=runs, warmup=warmup)
-            mir_out2, mir_rc2, mir_cons2, mir_wall2, mir_int2 = _measure_runs(mirage_bin, runs=runs, warmup=warmup)
-            base_out, base_rc, base_consistent = base_out2, base_rc2, base_consistent and base_cons2
-            mir_out, mir_rc, mir_consistent = mir_out2, mir_rc2, mir_consistent and mir_cons2
-            base_wall, mir_wall, base_int, mir_int = base_wall2, mir_wall2, base_int2, mir_int2
-            wall_overhead_pct, int_overhead_pct, time_overhead_pct = _compute_overheads(base_wall, mir_wall, base_int, mir_int)
-
-        if base_int is not None and mir_int is not None:
-            timing_source = f"internal_clock_monotonic (N={runs} measured, {warmup} warmup)"
-            base_stats = base_int
-            mir_stats = mir_int
-        else:
-            timing_source = f"subprocess_wall_median (N={runs} measured, {warmup} warmup)"
-            base_stats = base_wall
-            mir_stats = mir_wall
+            best_score = base_cv + mir_cv
+            for _attempt in range(2):
+                bo2, brc2, bcons2, bw2, bi2 = _measure_runs(base_bin, runs=runs, warmup=warmup)
+                mo2, mrc2, mcons2, mw2, mi2 = _measure_runs(mirage_bin, runs=runs, warmup=warmup)
+                base_consistent = base_consistent and bcons2
+                mir_consistent = mir_consistent and mcons2
+                bs2, ms2, ts2 = _stats_for(bw2, mw2, bi2, mi2)
+                score2 = (bs2["stdev_ms"] / max(bs2["mean_ms"], 0.001)) + (ms2["stdev_ms"] / max(ms2["mean_ms"], 0.001))
+                if score2 < best_score:
+                    best_score = score2
+                    base_out, base_rc, base_wall, base_int = bo2, brc2, bw2, bi2
+                    mir_out, mir_rc, mir_wall, mir_int = mo2, mrc2, mw2, mi2
+                    base_stats, mir_stats, timing_source = bs2, ms2, ts2
+                    wall_overhead_pct, int_overhead_pct, time_overhead_pct = _compute_overheads(base_wall, mir_wall, base_int, mir_int)
 
         base_ms = base_stats["median_ms"]
         mir_ms = mir_stats["median_ms"]

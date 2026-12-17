@@ -1,4 +1,4 @@
-"""Generate a CycloneDX 1.5 SBOM with source-component SHA-256 digests and runtime packages."""
+"""Generate a CycloneDX 1.5 SBOM with source hashes and installed Python distributions."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import hashlib
 import importlib.metadata
 import json
 import platform
+import re
+from urllib.parse import quote
 from pathlib import Path
 from typing import Any
 
@@ -52,19 +54,34 @@ def build_sbom(version: str = "2.0.0-rc.1") -> dict[str, Any]:
             }
         )
 
-    for pkg in ("cryptography", "fastapi", "uvicorn", "z3-solver", "boto3", "moto", "pip-audit"):
-        try:
-            ver = importlib.metadata.version(pkg)
-            components.append(
-                {
-                    "type": "library",
-                    "name": pkg,
-                    "version": ver,
-                    "purl": f"pkg:pypi/{pkg}@{ver}",
-                }
-            )
-        except importlib.metadata.PackageNotFoundError:
-            pass
+    # Inventory every installed distribution, including transitive dependencies. CI installs
+    # backend/requirements.txt plus the test/build dependencies before generating this SBOM.
+    distributions = sorted(
+        importlib.metadata.distributions(),
+        key=lambda dist: (
+            (dist.metadata.get("Name") or "").lower(),
+            dist.version,
+        ),
+    )
+    seen_packages: set[tuple[str, str]] = set()
+    for dist in distributions:
+        raw_name = dist.metadata.get("Name")
+        version = dist.version
+        if not raw_name or not version:
+            continue
+        normalized_name = re.sub(r"[-_.]+", "-", raw_name).lower()
+        identity = (normalized_name, version)
+        if identity in seen_packages:
+            continue
+        seen_packages.add(identity)
+        components.append(
+            {
+                "type": "library",
+                "name": normalized_name,
+                "version": version,
+                "purl": f"pkg:pypi/{quote(normalized_name, safe='-._~')}@{quote(version, safe='-._~+')}",
+            }
+        )
 
     return {
         "bomFormat": "CycloneDX",

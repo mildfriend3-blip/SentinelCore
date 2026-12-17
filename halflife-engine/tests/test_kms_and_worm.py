@@ -621,29 +621,40 @@ eng.rotate_kek(new_key_provider=k2, actor="crash-child", on_checkpoint=_crash)
         from encryption.kms import start_reference_kms_server
         from core.tls_transport import generate_ephemeral_loopback_cert
 
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            cp = root / "prod_cp.jsonl"
-            # 1) Production mode forbids local master key, co-located .master.key, and co-located checkpoints
-            with self.assertRaises(PermissionError):
-                HalfLifeEngine(root / "bad_local", master_key=generate_key(), checkpoint_path=cp, production_mode=True)
-            with self.assertRaises(PermissionError):
-                HalfLifeEngine(root / "bad_fallback", checkpoint_path=cp, production_mode=True)
+        env_keys = (
+            "VAULT_ADDR",
+            "VAULT_TOKEN",
+            "VAULT_CACERT",
+            "SENTINELCORE_VAULT_ADDR",
+            "SENTINELCORE_VAULT_TOKEN",
+            "SENTINELCORE_KMS_URL",
+            "SENTINELCORE_KMS_TOKEN",
+            "SENTINELCORE_KMS_CA",
+            "SENTINELCORE_MASTER_KEY",
+            "SENTINELCORE_KEY_PATH",
+            "SENTINELCORE_AUDIT_KEY",
+        )
+        saved_env = {k: os.environ.pop(k, None) for k in env_keys}
+        kms_srv = None
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                cp = root / "prod_cp.jsonl"
+                # 1) Production mode forbids local master key, co-located .master.key, and co-located checkpoints
+                with self.assertRaises(PermissionError):
+                    HalfLifeEngine(root / "bad_local", master_key=generate_key(), checkpoint_path=cp, production_mode=True)
+                with self.assertRaises(PermissionError):
+                    HalfLifeEngine(root / "bad_fallback", checkpoint_path=cp, production_mode=True)
 
-            # 2) Valid external HTTPS KMS + independent checkpoint satisfies production_mode=True with _kek=b""
-            cert_dir = root / "certs"
-            cert_dir.mkdir()
-            cert_path, key_path = generate_ephemeral_loopback_cert(cert_dir, prefix="kms")
-            kms_srv, _, _ = start_reference_kms_server(
-                "prod-kms-tok",
-                tls_cert=cert_path,
-                tls_key=key_path,
-            )
-            old_kms_url = os.environ.get("SENTINELCORE_KMS_URL")
-            old_kms_tok = os.environ.get("SENTINELCORE_KMS_TOKEN")
-            old_kms_ca = os.environ.get("SENTINELCORE_KMS_CA")
-            old_audit = os.environ.get("SENTINELCORE_AUDIT_KEY")
-            try:
+                # 2) Valid external HTTPS KMS + independent checkpoint satisfies production_mode=True with _kek=b""
+                cert_dir = root / "certs"
+                cert_dir.mkdir()
+                cert_path, key_path = generate_ephemeral_loopback_cert(cert_dir, prefix="kms")
+                kms_srv, _, _ = start_reference_kms_server(
+                    "prod-kms-tok",
+                    tls_cert=cert_path,
+                    tls_key=key_path,
+                )
                 os.environ["SENTINELCORE_KMS_URL"] = f"https://127.0.0.1:{kms_srv.server_address[1]}"
                 os.environ["SENTINELCORE_KMS_TOKEN"] = "prod-kms-tok"
                 os.environ["SENTINELCORE_KMS_CA"] = str(cert_path)
@@ -680,19 +691,15 @@ eng.rotate_kek(new_key_provider=k2, actor="crash-child", on_checkpoint=_crash)
                 with self.assertRaises(PermissionError):
                     eng.read_record(rec["record_id"], actor="svc")
                 eng.close()
-            finally:
+        finally:
+            if kms_srv is not None:
                 kms_srv.shutdown()
                 kms_srv.server_close()
-                for k, v in (
-                    ("SENTINELCORE_KMS_URL", old_kms_url),
-                    ("SENTINELCORE_KMS_TOKEN", old_kms_tok),
-                    ("SENTINELCORE_KMS_CA", old_kms_ca),
-                    ("SENTINELCORE_AUDIT_KEY", old_audit),
-                ):
-                    if v is None:
-                        os.environ.pop(k, None)
-                    else:
-                        os.environ[k] = v
+            for k, v in saved_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
 
 
 if __name__ == "__main__":

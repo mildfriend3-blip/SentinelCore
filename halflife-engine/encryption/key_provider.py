@@ -81,6 +81,14 @@ def resolve_key_provider(
 ) -> KeyProvider:
     """Resolve KEK from Vault Transit, TLS KMS, or (dev-only) env/file/local fallback."""
     is_prod = production_mode if production_mode is not None else (os.environ.get("SENTINELCORE_PRODUCTION") == "1")
+    if is_prod and (
+        explicit_master_key is not None
+        or os.environ.get("SENTINELCORE_MASTER_KEY")
+        or os.environ.get("SENTINELCORE_KEY_PATH")
+    ):
+        raise PermissionError(
+            "SENTINELCORE_PRODUCTION=1 forbids explicit_master_key, SENTINELCORE_MASTER_KEY, and SENTINELCORE_KEY_PATH."
+        )
 
     vault_addr = os.environ.get("SENTINELCORE_VAULT_ADDR") or os.environ.get("VAULT_ADDR")
     vault_token = os.environ.get("SENTINELCORE_VAULT_TOKEN") or os.environ.get("VAULT_TOKEN")

@@ -95,9 +95,16 @@ def collect_provenance(root: Path) -> dict[str, Any]:
 
     load_avg: list[float] | None = None
     try:
-        load_avg = [round(x, 3) for x in os.getloadavg()]
-    except OSError:
-        pass
+        if hasattr(os, "getloadavg"):
+            load_avg = [round(x, 3) for x in os.getloadavg()]
+        else:
+            p_la = Path("/proc/loadavg")
+            if p_la.exists():
+                parts = p_la.read_text(encoding="utf-8", errors="ignore").split()
+                if len(parts) >= 3:
+                    load_avg = [round(float(x), 3) for x in parts[:3]]
+    except (OSError, AttributeError, ValueError):
+        load_avg = None
 
     git_sha = os.environ.get("GITHUB_SHA", "").strip()
     if not git_sha:

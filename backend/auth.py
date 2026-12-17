@@ -221,7 +221,7 @@ def _fetch_jwks_document(url: str, *, allow_loopback_http: bool = True) -> dict[
             raw_sock = socket.create_connection((str(address), port), timeout=3.0)
             conn_sock = raw_sock
             if parsed.scheme.lower() == "https":
-                context = ssl.create_default_context()
+                context = _create_jwks_ssl_context()
                 conn_sock = context.wrap_socket(raw_sock, server_hostname=host)
                 raw_sock = None  # ownership transferred to TLS socket
 

@@ -7,7 +7,7 @@ Verify local manifest integrity anytime with `./scripts/verify_release.sh` or `p
 - **Provenance Role:** Local Developer/Device Reproduction Snapshot (`ci_run_id=null` — run CI Pages artifact for `Linux/x86_64` + Z3/radare2)
 - **OS / Architecture:** `Android` / `aarch64` (`Cortex-A55`, `8` logical CPUs, load `None`)
 - **Compiler / Runtime:** `clang version 21.1.8` (`LLVM: 21.1.8`) | Python `3.14.10`
-- **Timestamp (UTC) / Git Commit:** `2026-12-17T15:47:48Z` | `1716367e9ae445f0a0f2bf60ecdf03df06467f45` (`git_core_dirty=False`)
+- **Timestamp (UTC) / Git Commit:** `2026-12-17T15:57:13Z` | `5066869cbcc021233214c680ab63df611f87bf19` (`git_core_dirty=False`)
 - **Source Tree SHA-256 (`source_tree_sha256`):** `ed9e751a27447e6b4c5333902e57ee0f855060f2bc25fdc55b0b380ed0b61d71`
 - **CI Run ID:** `None`
 
@@ -24,35 +24,35 @@ Verify local manifest integrity anytime with `./scripts/verify_release.sh` or `p
 
 | Plaintext Bytes | Ciphertext Bytes | Encrypt (ms) | Decrypt (ms) | Erase & Verify (ms) | Verified |
 | --- | --- | --- | --- | --- | --- |
-| 256 | 272 | 36.093 | 4.096 | 6.791 | True |
-| 4096 | 4112 | 5.276 | 3.424 | 6.828 | True |
-| 65536 | 65552 | 5.954 | 4.224 | 7.041 | True |
+| 256 | 272 | 11.682 | 3.963 | 7.239 | True |
+| 4096 | 4112 | 7.846 | 3.921 | 8.02 | True |
+| 65536 | 65552 | 7.397 | 4.214 | 7.622 | True |
 
 ## 4. MirageCC -O2 Micro-Samples (`full` N=30 paired vs `balanced` N=30 paired) & Realistic Workloads
 - **All Measured Trials Consistent & Exact Output Preserved:** `True`
 
 | Sample | Timing Method | Full Overhead % | Balanced Overhead % | Balanced Paired 95% CI % | Status (`balanced`) | Skipped Hot Ops (`balanced`) | Binary Size Overhead % |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `crc_checksum.c` | `subprocess_wall_paired_median (N=30 paired, 3 warmup, core=7)` | `+9.16%` | `+0.93%` | `[-5.49%, +3.66%]` | `pass` | `14` | `+5.48%` |
-| `license_verify.c` | `subprocess_wall_paired_median (N=30 paired, 3 warmup, core=7)` | `-3.08%` | `-1.70%` | `[-5.43%, +4.87%]` | `pass` | `1` | `+3.56%` |
-| `quicksort_bench.c` | `subprocess_wall_paired_median (N=30 paired, 3 warmup, core=7)` | `-0.19%` | `+6.95%` | `[-3.45%, +7.78%]` | `pass` | `16` | `+8.09%` |
-| `sub_overflow_edge.c` | `subprocess_wall_paired_median (N=30 paired, 3 warmup, core=7)` | `+2.05%` | `+0.32%` | `[-8.76%, +2.44%]` | `pass` | `0` | `+10.20%` |
-| `xorshift_cipher.c` | `internal_clock_monotonic_paired (N=30 paired, 3 warmup, core=7)` | `+183.54%` | `+0.39%` | `[-0.60%, +2.11%]` | `pass` | `13` | `+8.64%` |
+| `crc_checksum.c` | `subprocess_wall_paired_median (N=30 paired, 3 warmup, core=7)` | `+1.94%` | `-0.47%` | `[-9.59%, +4.03%]` | `pass` | `14` | `+5.48%` |
+| `license_verify.c` | `subprocess_wall_paired_median (N=30 paired, 3 warmup, core=7)` | `-8.37%` | `+3.56%` | `[-0.65%, +3.90%]` | `pass` | `1` | `+3.56%` |
+| `quicksort_bench.c` | `subprocess_wall_paired_median (N=30 paired, 3 warmup, core=7)` | `-3.89%` | `-4.14%` | `[-5.86%, +8.77%]` | `pass` | `16` | `+8.09%` |
+| `sub_overflow_edge.c` | `subprocess_wall_paired_median (N=30 paired, 3 warmup, core=7)` | `+3.41%` | `+8.16%` | `[-1.74%, +7.92%]` | `pass` | `0` | `+10.20%` |
+| `xorshift_cipher.c` | `internal_clock_monotonic_paired (N=30 paired, 3 warmup, core=7)` | `+193.80%` | `+0.89%` | `[-0.85%, +1.99%]` | `pass` | `13` | `+8.64%` |
 
 ### Realistic Multi-Function Crypto/Compute Workloads (`internal_clock_monotonic_paired`, `N=30` paired + 3 warmup)
 
 | Workload | Baseline Median / Mean (ms) | Full Overhead % | Balanced Overhead % | Balanced Paired 95% CI % | Status (`balanced`) | Skipped Hot Ops |
 | --- | --- | --- | --- | --- | --- | --- |
-| `matrix_convolve.c` | 21.369 / 21.651 | `+125.96%` | `-2.16%` | `[-2.06%, +0.33%]` | `pass` | `39` |
-| `sha256_merkle_batch.c` | 23.187 / 24.149 | `+130.84%` | `+0.09%` | `[-0.81%, +1.72%]` | `pass` | `50` |
-| `spn_stream_cipher.c` | 13.782 / 14.125 | `+21.79%` | `-0.19%` | `[-1.16%, +0.90%]` | `pass` | `40` |
+| `matrix_convolve.c` | 21.288 / 21.691 | `+124.69%` | `-0.49%` | `[-1.76%, +0.89%]` | `pass` | `39` |
+| `sha256_merkle_batch.c` | 23.285 / 23.588 | `+134.15%` | `-2.70%` | `[-7.99%, +4.21%]` | `pass` | `50` |
+| `spn_stream_cipher.c` | 13.741 / 13.995 | `+20.46%` | `-0.48%` | `[-1.47%, +2.52%]` | `pass` | `40` |
 
 ### Paired Measurement Uncertainty Audit (`inconclusive_count=0`)
 - **All `-O2` samples and realistic workloads completed within statistical precision bounds (`0` inconclusive measurements).**
 
 ## 5. 40-Kernel Reverse-Engineering, Constant Blinding & CFG Validation
 - **40-Kernel Behaviour Preserved:** `True`
-- **Stripped ELF (`-s`) Machine Instruction / Bool-Arith Expansion:** `+95.87%` / `+341.07%`
+- **Stripped ELF (`-s`) Machine Instruction / Bool-Arith Expansion:** `+95.83%` / `+341.21%`
 - **Stripped Object Native Basic-Block Expansion / McCabe Delta:** `+86.67%` / `+0.05`
 - **CFG Ground-Truth Validation vs `LLVM opt -passes=dot-cfg`:** LLVM `.dot` BB expansion `+129.26%` | MAE delta `1.95` BBs | Pearson `r=0.968` across 80 IR/native pairs
 - **40-Kernel Constant Exposure Audit (`25` kernels with hex literals):** `0/50` recovered (`0.0` exposure rate after entry-hoisted XOR blinding)

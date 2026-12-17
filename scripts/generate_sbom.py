@@ -78,8 +78,8 @@ def build_sbom(version: str = "2.0.0-rc.1") -> dict[str, Any]:
             {
                 "type": "library",
                 "name": normalized_name,
-                "version": version,
-                "purl": f"pkg:pypi/{quote(normalized_name, safe='-._~')}@{quote(version, safe='-._~+')}",
+                "version": package_version,
+                "purl": f"pkg:pypi/{quote(normalized_name, safe='-._~')}@{quote(package_version, safe='-._~+')}",
             }
         )
 

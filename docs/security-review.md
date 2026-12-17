@@ -1,8 +1,14 @@
-# SentinelCore v1.6.0 Security Review: Authentication, Key Custody & Deployment
+# SentinelCore v2.0.0 Release-Candidate Security Review: Authentication, Key Custody & Deployment
 
 This document reviews SentinelCore's security boundaries across authentication, cryptographic key custody, audit checkpoint durability, and deployment topology, distinguishing **verified controls** from **known operational gaps**.
 
 ---
+
+## 0. v2.0.0 Candidate Update — JWKS Egress
+
+The release-candidate branch replaces hostname-based JWKS fetching with fail-closed DNS resolution and IP-pinned TCP connections. Every resolved address is validated; mixed public/private answers and DNS failures are rejected. HTTPS continues to validate the original hostname through SNI and certificate verification. Redirects are rejected and response bodies remain bounded. Focused regression tests are included in CI.
+
+This is a code-level hardening change, not an independent security audit. The complete CI result for the candidate and all external production gates must be reviewed before final release.
 
 ## 1. Control Center Authentication, Authorization & Multi-Tenant Isolation
 

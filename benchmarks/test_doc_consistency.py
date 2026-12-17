@@ -11,8 +11,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "benchmarks") not in sys.path:
     sys.path.insert(0, str(ROOT / "benchmarks"))
+if str(ROOT / "mirage-engine" / "benchmarks") not in sys.path:
+    sys.path.insert(0, str(ROOT / "mirage-engine" / "benchmarks"))
 
-from check_regressions import check_environment_compatibility, check_thresholds
+from check_regressions import check_environment_compatibility, check_thresholds, find_inconclusive_measurements
+from run_benchmarks import _detect_pin_core, _summarize_paired_diffs, _summarize_timings, classify_measurement_status
 from run_suite import _render_markdown_report
 from sync_docs import TARGETS, _replace_block
 
@@ -96,6 +99,65 @@ class TestBenchmarkDocConsistency(unittest.TestCase):
         crc["baseline_wall_timing_stats"].update({"mean_ms": 1.12, "stdev_ms": 0.35})
         crc["mirage_wall_timing_stats"].update({"mean_ms": 1.32, "stdev_ms": 0.40})
         self.assertEqual(check_thresholds(noisy), [])
+
+    def test_paired_stats_tighten_ci_under_drift_and_classify_inconclusive(self) -> None:
+        # Shared positive background drift of +0..+10ms affects both base & mirage equally per pair
+        base_runs = [10.0 + (i % 10) for i in range(30)]
+        mir_runs = [b + 0.5 for b in base_runs]  # consistent +0.5ms overhead (+3.4%)
+        b_sum = _summarize_timings(base_runs, warmup=3)
+        m_sum = _summarize_timings(mir_runs, warmup=3)
+        p_sum = _summarize_paired_diffs(base_runs, mir_runs, warmup=3)
+
+        self.assertEqual(p_sum["trials"], 30)
+        self.assertAlmostEqual(p_sum["paired_mean_diff_ms"], 0.5, places=3)
+        # Paired half-CI (~0ms here) must be strictly narrower than unpaired base/mirage half-CI
+        self.assertLess(p_sum["paired_ci95_half_ms"], b_sum["ci95_half_ms"])
+        self.assertLess(p_sum["paired_ci95_half_ms"], m_sum["ci95_half_ms"])
+
+        # High-uncertainty balanced measurement (+24.52% overhead, wide paired CI overlapping <= 15%) -> explicit inconclusive
+        base_noisy = [10.0] * 30
+        mir_noisy = [10.0 + (6.0 if i % 2 == 0 else -1.1) for i in range(30)]
+        p_noisy = _summarize_paired_diffs(base_noisy, mir_noisy, warmup=3)
+        status, reason = classify_measurement_status(
+            profile="balanced",
+            behaviour_preserved=True,
+            all_trials_consistent=True,
+            overhead_pct=24.52,
+            paired_stats=p_noisy,
+            has_internal_clock=True,
+        )
+        self.assertEqual(status, "inconclusive")
+        self.assertIsNotNone(reason)
+        self.assertIn("24.52", reason)
+
+        # Genuine tight regression (+22% with tight paired CI entirely above +15%) -> explicit fail
+        mir_bad = [12.2 + (0.05 if i % 2 == 0 else -0.05) for i in range(30)]
+        p_bad = _summarize_paired_diffs(base_noisy, mir_bad, warmup=3)
+        bad_status, bad_reason = classify_measurement_status(
+            profile="balanced",
+            behaviour_preserved=True,
+            all_trials_consistent=True,
+            overhead_pct=22.0,
+            paired_stats=p_bad,
+            has_internal_clock=True,
+        )
+        self.assertEqual(bad_status, "fail")
+        self.assertIsNotNone(bad_reason)
+
+        # find_inconclusive_measurements surfaces inconclusive items cleanly
+        base_doc = json.loads((ROOT / "benchmarks" / "latest_results.json").read_text(encoding="utf-8"))
+        inc_doc = copy.deepcopy(base_doc)
+        lic = inc_doc["mirage"]["selective_balanced_samples"][0]
+        lic_name = lic["sample"]
+        lic["measurement_status"] = "inconclusive"
+        lic["inconclusive_reason"] = reason
+        lic["execution_time_overhead_pct"] = 24.52
+        lic["paired_timing_stats"] = p_noisy
+        found = find_inconclusive_measurements(inc_doc)
+        self.assertTrue(any(lic_name in item and "24.52" in item for item in found), msg=f"Got: {found}")
+        # Core pinning detector returns None or valid int core index
+        core = _detect_pin_core()
+        self.assertTrue(core is None or isinstance(core, int))
 
 
 if __name__ == "__main__":

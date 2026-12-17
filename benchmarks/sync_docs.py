@@ -59,9 +59,15 @@ def render_threat_model_metrics(data: dict[str, Any]) -> str:
     for name in sorted(wl_full):
         wf, wb = wl_full[name], wl_bal[name]
         wbs = wb.get("mirage_timing_stats", {})
+        pci = (wb.get("paired_timing_stats") or {}).get("paired_ci95_pct")
         ci = wbs.get("ci95_ms", [wbs.get("mean_ms"), wbs.get("mean_ms")])
+        ci_note = (
+            f"paired 95% CI `[{pci[0]:+.2f}%, {pci[1]:+.2f}%]`, status `{wb.get('measurement_status', 'pass')}`"
+            if pci
+            else f"`95% CI [{ci[0]}, {ci[1]}]ms`"
+        )
         lines.append(
-            f"  - `{name}` (`{wf['baseline_avg_ms']}ms` base med): `{wf['execution_time_overhead_pct']:+.2f}%` (`full`) → **`{wb['execution_time_overhead_pct']:+.2f}%`** (`balanced`, `95% CI [{ci[0]}, {ci[1]}]ms`)"
+            f"  - `{name}` (`{wf['baseline_avg_ms']}ms` base med): `{wf['execution_time_overhead_pct']:+.2f}%` (`full`) → **`{wb['execution_time_overhead_pct']:+.2f}%`** (`balanced`, {ci_note})"
         )
     return "\n".join(lines)
 
@@ -89,9 +95,11 @@ def render_research_paper_metrics(data: dict[str, Any]) -> str:
         wf, wb = wl_full[name], wl_bal[name]
         skipped = wb.get("ir_metrics", {}).get("skipped_hot_loop_ops", 0)
         wbs = wb.get("mirage_timing_stats", {})
+        pci = (wb.get("paired_timing_stats") or {}).get("paired_ci95_pct")
         ci = wbs.get("ci95_ms", [wbs.get("mean_ms"), wbs.get("mean_ms")])
+        ci_note = f"paired 95% CI `[{pci[0]:+.2f}%, {pci[1]:+.2f}%]`" if pci else f"`95% CI [{ci[0]}, {ci[1]}]ms`"
         lines.append(
-            f"  - `{name}` (`{wf['baseline_avg_ms']}ms` base, `N=30`): `{wf['execution_time_overhead_pct']:+.2f}%` (`full`) → **`{wb['execution_time_overhead_pct']:+.2f}%`** (`balanced`, `95% CI [{ci[0]}, {ci[1]}]ms`, `{skipped}` hot ops skipped)"
+            f"  - `{name}` (`{wf['baseline_avg_ms']}ms` base, `N=30` paired): `{wf['execution_time_overhead_pct']:+.2f}%` (`full`) → **`{wb['execution_time_overhead_pct']:+.2f}%`** (`balanced`, {ci_note}, status `{wb.get('measurement_status', 'pass')}`, `{skipped}` hot ops skipped)"
         )
     lines.extend([
         f"  - `xorshift_cipher.c` (`N=30` + 3 warmup): `{xor_f['execution_time_overhead_pct']:+.2f}%` (`full`) → **`{xor_b['execution_time_overhead_pct']:+.2f}%`** (`balanced`, `95% CI [{xor_b.get('mirage_timing_stats', {}).get('ci95_ms', [0, 0])[0]}, {xor_b.get('mirage_timing_stats', {}).get('ci95_ms', [0, 0])[1]}]ms`, `{xor_b['ir_metrics'].get('skipped_hot_loop_ops', 0)}` hot ops skipped)",

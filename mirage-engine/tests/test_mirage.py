@@ -471,6 +471,205 @@ int main(void) {
                 assert m_c is not None
                 self.assertIn("store volatile", m_c.group(0), msg=f"Mismatched variadic/fixed {cold_fn} lost protection")
 
+    def test_llvm_abi_compatibility_sret_byval_and_ret_attrs(self) -> None:
+        ll_src = r"""
+%struct.SRetA = type { i64, i64, i64 }
+%struct.SRetB = type { i64, i64, i64, i64 }
+%struct.SmallBV = type { i32, i32 }
+%struct.BigBV = type { i64, i64, i64, i64 }
+
+@fp_table = internal global [4 x ptr] [ptr @hot_sret_a, ptr @hot_byval_small, ptr @hot_ret_zext, ptr @hot_arg_zext]
+
+define void @hot_sret_a(ptr sret(%struct.SRetA) %out, i32 %x) noinline {
+entry:
+  %v = zext i32 %x to i64
+  %sum = add i64 %v, 4919
+  store i64 %sum, ptr %out
+  ret void
+}
+
+define void @cold_sret_b(ptr sret(%struct.SRetB) %out, i32 %x) noinline {
+entry:
+  %v = zext i32 %x to i64
+  %sum = add i64 %v, 51966
+  store i64 %sum, ptr %out
+  ret void
+}
+
+define i64 @hot_byval_small(ptr byval(%struct.SmallBV) %p) noinline {
+entry:
+  %v = load i32, ptr %p
+  %ext = zext i32 %v to i64
+  %res = xor i64 %ext, 74565
+  ret i64 %res
+}
+
+define i64 @cold_byval_big(ptr byval(%struct.BigBV) %p) noinline {
+entry:
+  %v = load i64, ptr %p
+  %res = xor i64 %v, 98765
+  ret i64 %res
+}
+
+define zeroext i16 @hot_ret_zext(i32 %x) noinline {
+entry:
+  %t = trunc i32 %x to i16
+  %r = add i16 %t, 1234
+  ret i16 %r
+}
+
+define signext i16 @cold_ret_sext(i32 %x) noinline {
+entry:
+  %t = trunc i32 %x to i16
+  %r = add i16 %t, 4321
+  ret i16 %r
+}
+
+define i32 @hot_arg_zext(i16 zeroext %x) noinline {
+entry:
+  %e = zext i16 %x to i32
+  %r = add i32 %e, 2468
+  ret i32 %r
+}
+
+define i32 @cold_arg_sext(i16 signext %x) noinline {
+entry:
+  %e = sext i16 %x to i32
+  %r = add i32 %e, 8642
+  ret i32 %r
+}
+
+define void @escape_colds(ptr %sink) noinline {
+entry:
+  store ptr @cold_sret_b, ptr %sink
+  %p1 = getelementptr ptr, ptr %sink, i64 1
+  store ptr @cold_byval_big, ptr %p1
+  %p2 = getelementptr ptr, ptr %sink, i64 2
+  store ptr @cold_ret_sext, ptr %p2
+  %p3 = getelementptr ptr, ptr %sink, i64 3
+  store ptr @cold_arg_sext, ptr %p3
+  ret void
+}
+
+define i64 @driver(i32 %n, i16 %sval) noinline {
+entry:
+  %sa = alloca %struct.SRetA
+  %sb = alloca %struct.SmallBV
+  %sink = alloca [4 x ptr]
+  call void @escape_colds(ptr %sink)
+  br label %loop
+
+loop:
+  %i = phi i32 [ 0, %entry ], [ %inc, %loop ]
+  %acc = phi i64 [ 0, %entry ], [ %next, %loop ]
+  %f0 = load ptr, ptr @fp_table
+  call void %f0(ptr sret(%struct.SRetA) %sa, i32 %i)
+  %p1 = getelementptr ptr, ptr @fp_table, i64 1
+  %f1 = load ptr, ptr %p1
+  %v1 = call i64 %f1(ptr byval(%struct.SmallBV) %sb)
+  %p2 = getelementptr ptr, ptr @fp_table, i64 2
+  %f2 = load ptr, ptr %p2
+  %v2 = call zeroext i16 %f2(i32 %i)
+  %p3 = getelementptr ptr, ptr @fp_table, i64 3
+  %f3 = load ptr, ptr %p3
+  %v3 = call i32 %f3(i16 zeroext %sval)
+  %v2e = zext i16 %v2 to i64
+  %v3e = zext i32 %v3 to i64
+  %t1 = add i64 %acc, %v1
+  %t2 = add i64 %t1, %v2e
+  %next = add i64 %t2, %v3e
+  %inc = add i32 %i, 1
+  %cmp = icmp slt i32 %inc, %n
+  br i1 %cmp, label %loop, label %done
+
+done:
+  ret i64 %next
+}
+"""
+        c_src = r"""
+#include <stdio.h>
+#include <stdint.h>
+
+typedef struct { uint64_t a, b, c, d, e, f; } BigSRet;
+typedef struct { uint64_t a, b, c, d; } PairBV;
+
+static __attribute__((noinline)) BigSRet hot_make_big(uint64_t x) {
+    BigSRet s = { x ^ 0x1111ULL, x + 0x2222ULL, x ^ 0x3333ULL, x + 0x4444ULL, x ^ 0x5555ULL, x + 0x6666ULL };
+    return s;
+}
+
+static __attribute__((noinline)) uint64_t hot_take_bv(PairBV p) {
+    return (p.a ^ 0x7777ULL) + (p.b ^ 0x8888ULL) + p.c + p.d;
+}
+
+int main(void) {
+    typedef BigSRet (*make_fn)(uint64_t);
+    typedef uint64_t (*bv_fn)(PairBV);
+    volatile make_fn mk = hot_make_big;
+    volatile bv_fn bv = hot_take_bv;
+    uint64_t total = 0;
+    for (int i = 0; i < 64; i++) {
+        BigSRet s = mk((uint64_t)i);
+        PairBV p = { s.a, s.b, s.c ^ s.d, s.e + s.f };
+        total += bv(p);
+    }
+    printf("abi=%llu\n", (unsigned long long)total);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            ll_in = tmp_dir / "abi_test.ll"
+            ll_out = tmp_dir / "abi_out.ll"
+            ll_in.write_text(ll_src, encoding="utf-8")
+
+            env = os.environ.copy()
+            env["MIRAGE_PROFILE"] = "balanced"
+            subprocess.run(
+                [
+                    "opt",
+                    "-S",
+                    f"-load-pass-plugin={MIRAGE_DIR / 'libMirageCC.so'}",
+                    "-passes=mirage-cc,verify",
+                    str(ll_in),
+                    "-o",
+                    str(ll_out),
+                ],
+                cwd=MIRAGE_DIR,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            out_txt = ll_out.read_text(encoding="utf-8")
+            for hot_fn in ("@hot_sret_a", "@hot_byval_small", "@hot_ret_zext", "@hot_arg_zext"):
+                m = re.search(rf"^define [^{{\n]*{re.escape(hot_fn)}\(.*?^\}}", out_txt, flags=re.MULTILINE | re.DOTALL)
+                self.assertIsNotNone(m, msg=f"Missing {hot_fn}")
+                assert m is not None
+                self.assertNotIn("store volatile", m.group(0), msg=f"Compatible ABI hot callee {hot_fn} was not skipped")
+
+            for cold_fn in ("@cold_sret_b", "@cold_byval_big", "@cold_ret_sext", "@cold_arg_sext"):
+                m = re.search(rf"^define [^{{\n]*{re.escape(cold_fn)}\(.*?^\}}", out_txt, flags=re.MULTILINE | re.DOTALL)
+                self.assertIsNotNone(m, msg=f"Missing {cold_fn}")
+                assert m is not None
+                self.assertIn("store volatile", m.group(0), msg=f"ABI-mismatched cold callee {cold_fn} falsely skipped")
+
+            # Also compile and execute C struct sret + byval indirect calls end-to-end
+            c_file = tmp_dir / "abi_c.c"
+            c_base = tmp_dir / "abi_base"
+            c_bal = tmp_dir / "abi_bal"
+            c_file.write_text(c_src, encoding="utf-8")
+            subprocess.run(["clang", "-O2", str(c_file), "-o", str(c_base)], check=True)
+            subprocess.run(
+                ["clang", "-O2", f"-fpass-plugin={MIRAGE_DIR / 'libMirageCC.so'}", str(c_file), "-o", str(c_bal)],
+                env=env,
+                check=True,
+            )
+            self.assertEqual(
+                subprocess.run([str(c_base)], capture_output=True, text=True, check=True).stdout.strip(),
+                subprocess.run([str(c_bal)], capture_output=True, text=True, check=True).stdout.strip(),
+            )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

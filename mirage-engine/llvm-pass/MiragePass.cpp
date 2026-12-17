@@ -135,6 +135,13 @@ public:
       if (CallFT->getReturnType() != CandFT->getReturnType())
         return false;
 
+      // Match return ABI attributes affecting register widening/sign-extension
+      for (Attribute::AttrKind RetAttr :
+           {Attribute::ZExt, Attribute::SExt, Attribute::InReg}) {
+        if (CB->hasRetAttr(RetAttr) != Candidate->hasRetAttribute(RetAttr))
+          return false;
+      }
+
       // Separate variadic vs fixed-arity call sites strictly; reject cross-mismatch.
       if (CallFT->isVarArg() != CandFT->isVarArg())
         return false;
@@ -148,9 +155,18 @@ public:
       for (unsigned i = 0; i < CandFT->getNumParams(); i++) {
         if (CallFT->getParamType(i) != CandFT->getParamType(i))
           return false;
-        if (CB->paramHasAttr(i, Attribute::StructRet) != Candidate->hasParamAttribute(i, Attribute::StructRet))
+        for (Attribute::AttrKind ParamAttr :
+             {Attribute::StructRet, Attribute::ByVal, Attribute::InAlloca,
+              Attribute::ZExt, Attribute::SExt, Attribute::InReg,
+              Attribute::SwiftSelf, Attribute::SwiftError}) {
+          if (CB->paramHasAttr(i, ParamAttr) != Candidate->hasParamAttribute(i, ParamAttr))
+            return false;
+        }
+        if (CB->getParamStructRetType(i) != Candidate->getParamStructRetType(i))
           return false;
-        if (CB->paramHasAttr(i, Attribute::ByVal) != Candidate->hasParamAttribute(i, Attribute::ByVal))
+        if (CB->getParamByValType(i) != Candidate->getParamByValType(i))
+          return false;
+        if (CB->getParamInAllocaType(i) != Candidate->getParamInAllocaType(i))
           return false;
       }
       return true;

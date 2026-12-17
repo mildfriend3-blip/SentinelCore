@@ -25,6 +25,7 @@ if str(ROOT / "benchmarks") not in sys.path:
     sys.path.insert(0, str(ROOT / "benchmarks"))
 
 from adversarial_eval import evaluate_adversarial_resilience
+from check_regressions import find_inconclusive_measurements
 from core.engine import HalfLifeEngine
 from deobfuscation_eval import evaluate_corpus as evaluate_deobfuscation_corpus
 from provenance import collect_provenance, sign_benchmark_artifacts
@@ -133,7 +134,7 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
     )
 
     lines = [
-        "# SentinelCore v1.5.3 Reproducible Benchmark Report",
+        "# SentinelCore v1.5.4 Reproducible Benchmark Report",
         "",
         "Generated automatically by `python3 benchmarks/run_suite.py` with Ed25519 integrity manifest "
         "[benchmarks/latest_results.manifest.json](../benchmarks/latest_results.manifest.json) "
@@ -148,12 +149,13 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
         f"- **Source Tree SHA-256 (`source_tree_sha256`):** `{prov['source_tree_sha256']}`",
         f"- **CI Run ID:** `{prov.get('ci_run_id')}`",
         "",
-        "## 2. Measurement Methodology & Timing Variance Disclosure",
-        "- **`subprocess_wall_median`**: 30 measured runs + 3 warmup runs discarded via Python `time.perf_counter()` across all -O2 samples, realistic workloads, and the `-O0/-O2/-O3` optimization matrix (with raw trial timings preserved in `latest_results.json` and automatic confirmation repeat-run on borderline balanced spikes).",
-        "- **`internal_clock_monotonic`**: Measured via `clock_gettime(CLOCK_MONOTONIC)` inside the binary compute loop (excludes process startup; `wall_execution_time_overhead_pct` is always recorded alongside).",
-        "- **Interpretation of Negative Deltas (No Speedup Claim):** Negative `balanced` percentages (including large negative or bimodal swings on unpinned heterogeneous mobile big.LITTLE SoCs) reflect OS core-scheduling, DVFS frequency changes, or run-to-run measurement variance — never an optimization speedup over un-obfuscated code.",
-        "- **Profile Comparison (`full` vs `balanced`)**: `full` applies constant blinding + uniform MBA across functions; `balanced` uses LLVM `DominatorTree` + `LoopInfo` + inter-procedural callsite heat analysis to skip hot-loop MBA (`loopDepth > 0` / loop callees) and skip per-call volatile constant spills inside hot-loop callees while retaining entry-hoisted constant blinding in callers and non-loop CFG transforms.",
-        "- **`adversarial_evaluation` reconciliation**: Reuses the exact `N=30` `-O2` sample measurements rather than re-running a separate 5-trial timing pass.",
+        "## 2. Measurement Methodology & Experimental Controls",
+        "- **Randomized Interleaved Paired Ordering (`AB`/`BA`):** Every `N=30` (+3 warmup) trial runs the baseline and transformed binaries back-to-back in deterministic `crc32`-seeded random `AB` / `BA` order (`execution_order_mode=randomized_interleaved_paired`, `pairing_seed` recorded per sample) to cancel slow thermal drift and background load trends.",
+        "- **CPU Core Pinning (`cpu_affinity_core`):** Child benchmark processes call `os.sched_setaffinity(0, {core})` via `preexec_fn` (when exposed by the host OS) to eliminate big.LITTLE core migration between paired runs. Note: host DVFS frequency scaling within a single core cannot be locked without privileged kernel governor control, so residual variance is quantified via paired confidence intervals.",
+        "- **Paired Student-t 95% Confidence Intervals & Explicit `inconclusive` Classification:** Each sample computes `paired_timing_stats` (`mirage_i - baseline_i` mean/median diff, stdev, `paired_ci95_ms`, `paired_ci95_pct`, and `paired_ci95_width_pct`) alongside unpaired stats, and emits `measurement_status` (`pass`, `inconclusive`, or `fail`) whenever uncertainty spans acceptable bounds or exceeds the 25% paired CI width budget.",
+        "- **`internal_clock_monotonic` vs `subprocess_wall`:** Compute-loop internal monotonic timing excludes `execve`/loader startup; `paired_wall_timing_stats` and `wall_execution_time_overhead_pct` are always recorded alongside. Negative `balanced` deltas reflect host timing variance within paired confidence intervals — never an optimization speedup.",
+        "- **Profile Comparison (`full` vs `balanced`):** `full` applies constant blinding + uniform MBA across functions; `balanced` uses LLVM `DominatorTree` + `LoopInfo` + ABI-aware inter-procedural callsite heat analysis to skip hot-loop MBA (`loopDepth > 0` / loop callees) and per-call volatile constant spills inside hot-loop callees while retaining entry-hoisted constant blinding in callers and non-loop CFG transforms.",
+        "- **`adversarial_evaluation` reconciliation:** Reuses the exact `N=30` `-O2` sample measurements rather than re-running a separate timing pass.",
         "",
         "## 3. HalfLifeFS Cryptographic Latency & Audit Integrity",
         f"- **Audit Chain Valid:** `{hl['audit_chain_valid']}` (`{hl['checked_audit_events']}` checked events)",
@@ -167,39 +169,51 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
         )
     lines.extend([
         "",
-        "## 4. MirageCC -O2 Micro-Samples (`full` N=30 vs `balanced` N=30) & Realistic Workloads (`N=30`)",
+        "## 4. MirageCC -O2 Micro-Samples (`full` N=30 paired vs `balanced` N=30 paired) & Realistic Workloads",
         f"- **All Measured Trials Consistent & Exact Output Preserved:** `{mir['all_behaviours_preserved']}`",
         "",
-        "| Sample | Timing Method | Full Overhead % | Balanced Overhead % | Skipped Hot Ops (`balanced`) | Full Wall % | Full IQR / Stdev (ms) | Binary Size Overhead % |",
+        "| Sample | Timing Method | Full Overhead % | Balanced Overhead % | Balanced Paired 95% CI % | Status (`balanced`) | Skipped Hot Ops (`balanced`) | Binary Size Overhead % |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ])
     for s in mir["samples"]:
-        ms = s["mirage_timing_stats"]
         bs = bal_by_sample.get(s["sample"], {})
         bal_pct = f"`{bs['execution_time_overhead_pct']:+.2f}%`" if "execution_time_overhead_pct" in bs else "N/A"
+        bp_ci = (bs.get("paired_timing_stats") or {}).get("paired_ci95_pct")
+        bal_ci = f"`[{bp_ci[0]:+.2f}%, {bp_ci[1]:+.2f}%]`" if bp_ci else "N/A"
+        b_status = f"`{bs.get('measurement_status', 'pass')}`"
         skipped = bs.get("ir_metrics", {}).get("skipped_hot_loop_ops", "N/A")
         lines.append(
-            f"| `{s['sample']}` | `{s['timing_source']}` | `{s['execution_time_overhead_pct']:+.2f}%` | {bal_pct} | `{skipped}` | `{s['wall_execution_time_overhead_pct']:+.2f}%` | {ms['iqr_ms']} / {ms['stdev_ms']} | `{s['binary_size_overhead_pct']:+.2f}%` |"
+            f"| `{s['sample']}` | `{s['timing_source']}` | `{s['execution_time_overhead_pct']:+.2f}%` | {bal_pct} | {bal_ci} | {b_status} | `{skipped}` | `{s['binary_size_overhead_pct']:+.2f}%` |"
         )
     if wl_full:
         lines.extend([
             "",
-            "### Realistic Multi-Function Crypto/Compute Workloads (`internal_clock_monotonic`, `N=30` + 3 warmup)",
+            "### Realistic Multi-Function Crypto/Compute Workloads (`internal_clock_monotonic_paired`, `N=30` paired + 3 warmup)",
             "",
-            "| Workload | Baseline Median / Mean (ms) | Baseline 95% CI (ms) | Full Overhead % | Balanced Overhead % | Balanced Mean ± Stdev (ms) | Skipped Hot Ops |",
+            "| Workload | Baseline Median / Mean (ms) | Full Overhead % | Balanced Overhead % | Balanced Paired 95% CI % | Status (`balanced`) | Skipped Hot Ops |",
             "| --- | --- | --- | --- | --- | --- | --- |",
         ])
         for wf in wl_full:
             wb = wl_bal_map.get(wf["sample"], {})
             bs = wf["baseline_timing_stats"]
-            wbs = wb.get("mirage_timing_stats", {})
-            ci = bs.get("ci95_ms", [bs["mean_ms"], bs["mean_ms"]])
             wb_pct = f"`{wb['execution_time_overhead_pct']:+.2f}%`" if "execution_time_overhead_pct" in wb else "N/A"
-            bal_mean = f"{wbs.get('mean_ms', 'N/A')} ± {wbs.get('stdev_ms', 'N/A')}"
+            wp_ci = (wb.get("paired_timing_stats") or {}).get("paired_ci95_pct")
+            wl_ci = f"`[{wp_ci[0]:+.2f}%, {wp_ci[1]:+.2f}%]`" if wp_ci else "N/A"
+            w_status = f"`{wb.get('measurement_status', 'pass')}`"
             skipped = wb.get("ir_metrics", {}).get("skipped_hot_loop_ops", "N/A")
             lines.append(
-                f"| `{wf['sample']}` | {bs['median_ms']} / {bs['mean_ms']} | `[{ci[0]}, {ci[1]}]` | `{wf['execution_time_overhead_pct']:+.2f}%` | {wb_pct} | {bal_mean} | `{skipped}` |"
+                f"| `{wf['sample']}` | {bs['median_ms']} / {bs['mean_ms']} | `{wf['execution_time_overhead_pct']:+.2f}%` | {wb_pct} | {wl_ci} | {w_status} | `{skipped}` |"
             )
+    inconclusive_list = find_inconclusive_measurements(combined)
+    lines.extend([
+        "",
+        f"### Paired Measurement Uncertainty Audit (`inconclusive_count={len(inconclusive_list)}`)",
+    ])
+    if inconclusive_list:
+        for item in inconclusive_list:
+            lines.append(f"- **INCONCLUSIVE:** `{item}`")
+    else:
+        lines.append("- **All `-O2` samples and realistic workloads completed within statistical precision bounds (`0` inconclusive measurements).**")
     lines.extend([
         "",
         "## 5. 40-Kernel Reverse-Engineering, Constant Blinding & CFG Validation",

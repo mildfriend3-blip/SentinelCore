@@ -19,6 +19,8 @@ def _check_sample_quality(entry: dict[str, Any], *, label: str) -> list[str]:
         errs.append(f"{label} timing_trials={trials} < 30 minimum sample-quality requirement")
     if not entry.get("behaviour_preserved") or not entry.get("all_trials_consistent"):
         errs.append(f"{label} failed behaviour preservation or trial consistency")
+    if entry.get("measurement_status") == "fail":
+        errs.append(f"{label} measurement_status=fail: {entry.get('inconclusive_reason') or 'statistical gate failed'}")
     for stat_key in ("baseline_timing_stats", "mirage_timing_stats"):
         stats = entry.get(stat_key) or {}
         raw = stats.get("raw_timings_ms")
@@ -34,12 +36,13 @@ def _statistical_overhead_gate(
     *,
     label: str,
     stats_pair: tuple[str, str],
+    paired_field: str | None = None,
     overhead_field: str,
     max_overhead_pct: float,
     hard_cap_pct: float,
     min_abs_delta_ms: float,
 ) -> str | None:
-    """Enforce overhead bound using Student-t 95% CI lower bound so tiny timing jitter is not misflagged."""
+    """Enforce overhead bound using paired Student-t 95% CI (or Welch CI fallback)."""
     base_stats = entry.get(stats_pair[0]) or {}
     mir_stats = entry.get(stats_pair[1]) or {}
     overhead_pct = float(entry.get(overhead_field, 999.0))
@@ -51,19 +54,33 @@ def _statistical_overhead_gate(
     mir_n = max(1, int(mir_stats.get("trials") or entry.get("timing_trials") or 1))
     delta_ms = mir_mean - base_mean
 
+    paired = entry.get(paired_field) if paired_field else None
+    use_paired = (
+        isinstance(paired, dict)
+        and isinstance(paired.get("paired_ci95_pct"), list)
+        and len(paired["paired_ci95_pct"]) == 2
+        and abs(float(paired.get("baseline_mean_ms", -1.0)) - base_mean) < 0.05
+        and abs(float(paired.get("mirage_mean_ms", -1.0)) - mir_mean) < 0.05
+    )
+    if use_paired:
+        delta_ms = float(paired.get("paired_mean_diff_ms", delta_ms))
+
     if overhead_pct > hard_cap_pct and delta_ms > 1.0:
         return f"{label} ({overhead_field}) {overhead_pct:+.2f}% (+{delta_ms:.2f}ms) exceeds +{hard_cap_pct:.1f}% hard cap"
 
     if overhead_pct <= max_overhead_pct:
         return None
 
-    se_diff = math.sqrt((base_sd * base_sd) / base_n + (mir_sd * mir_sd) / mir_n)
-    t_crit = 2.045 if min(base_n, mir_n) >= 30 else 2.145
-    ci95_low_delta = delta_ms - t_crit * se_diff
-    ci95_low_pct = ((ci95_low_delta / base_mean) * 100.0) if base_mean > 0 else overhead_pct
+    if use_paired:
+        ci95_low_pct = float(paired["paired_ci95_pct"][0])
+    else:
+        se_diff = math.sqrt((base_sd * base_sd) / base_n + (mir_sd * mir_sd) / mir_n)
+        t_crit = 2.045 if min(base_n, mir_n) >= 30 else 2.145
+        ci95_low_delta = delta_ms - t_crit * se_diff
+        ci95_low_pct = ((ci95_low_delta / base_mean) * 100.0) if base_mean > 0 else overhead_pct
 
     timing_source = str(entry.get("timing_source", ""))
-    if (timing_source.startswith("subprocess_wall_median") or overhead_field == "wall_execution_time_overhead_pct") and base_mean < 5.0 and delta_ms <= 0.5:
+    if (timing_source.startswith("subprocess_wall_") or overhead_field == "wall_execution_time_overhead_pct") and base_mean < 5.0 and delta_ms <= 0.5:
         return None
 
     if ci95_low_pct > max_overhead_pct and delta_ms > min_abs_delta_ms:
@@ -72,6 +89,35 @@ def _statistical_overhead_gate(
             f"median {overhead_pct:+.2f}%, 95% CI lower bound {ci95_low_pct:+.2f}% (> +{max_overhead_pct:.1f}%)"
         )
     return None
+
+
+def find_inconclusive_measurements(data: dict[str, Any]) -> list[str]:
+    """Return explicit diagnostic strings for any measurement classified as inconclusive."""
+    mir = data.get("mirage", {})
+    groups = [
+        ("sample", "full", mir.get("samples", [])),
+        ("sample", "balanced", mir.get("selective_balanced_samples", [])),
+        ("workload", "full", mir.get("realistic_workloads", {}).get("full", [])),
+        ("workload", "balanced", mir.get("realistic_workloads", {}).get("balanced", [])),
+    ]
+    inconclusive: list[str] = []
+    for kind, profile, entries in groups:
+        for entry in entries:
+            status = entry.get("measurement_status")
+            if status == "inconclusive":
+                reason = entry.get("inconclusive_reason") or "excessive timing uncertainty"
+                inconclusive.append(f"{kind}:{entry.get('sample')} ({profile}): {reason}")
+                continue
+            # Also detect synthetic/high-uncertainty balanced entries via paired stats when present
+            if status is None and profile == "balanced":
+                paired = entry.get("paired_timing_stats") or {}
+                ci = paired.get("paired_ci95_pct")
+                ov = float(entry.get("execution_time_overhead_pct") or 0.0)
+                if isinstance(ci, list) and len(ci) == 2 and ov > 15.0 and float(ci[0]) <= 15.0:
+                    inconclusive.append(
+                        f"{kind}:{entry.get('sample')} ({profile}): point overhead {ov:+.2f}% > +15.0% while paired 95% CI [{ci[0]:+.2f}%, {ci[1]:+.2f}%] spans <= +15.0%"
+                    )
+    return inconclusive
 
 
 def check_environment_compatibility(baseline_doc: dict[str, Any], current_doc: dict[str, Any]) -> list[str]:
@@ -141,6 +187,7 @@ def check_thresholds(data: dict[str, Any]) -> list[str]:
             s,
             label=lbl,
             stats_pair=("baseline_timing_stats", "mirage_timing_stats"),
+            paired_field="paired_timing_stats",
             overhead_field="execution_time_overhead_pct",
             max_overhead_pct=15.0,
             hard_cap_pct=50.0,
@@ -152,6 +199,7 @@ def check_thresholds(data: dict[str, Any]) -> list[str]:
             s,
             label=lbl,
             stats_pair=("baseline_wall_timing_stats", "mirage_wall_timing_stats"),
+            paired_field="paired_wall_timing_stats",
             overhead_field="wall_execution_time_overhead_pct",
             max_overhead_pct=25.0,
             hard_cap_pct=60.0,
@@ -173,6 +221,7 @@ def check_thresholds(data: dict[str, Any]) -> list[str]:
             w,
             label=lbl,
             stats_pair=("baseline_timing_stats", "mirage_timing_stats"),
+            paired_field="paired_timing_stats",
             overhead_field="execution_time_overhead_pct",
             max_overhead_pct=15.0,
             hard_cap_pct=50.0,
@@ -184,6 +233,7 @@ def check_thresholds(data: dict[str, Any]) -> list[str]:
             w,
             label=lbl,
             stats_pair=("baseline_wall_timing_stats", "mirage_wall_timing_stats"),
+            paired_field="paired_wall_timing_stats",
             overhead_field="wall_execution_time_overhead_pct",
             max_overhead_pct=25.0,
             hard_cap_pct=60.0,
@@ -224,9 +274,12 @@ if __name__ == "__main__":
         errs.extend(compare_benchmarks(base_doc, loaded))
         errs = list(dict.fromkeys(errs))
 
+    inconclusive = find_inconclusive_measurements(loaded)
     summary = {
         "regression_gate_passed": not errs,
         "failures": errs,
+        "inconclusive_count": len(inconclusive),
+        "inconclusive_items": inconclusive,
         "workloads_checked": len(loaded.get("mirage", {}).get("realistic_workloads", {}).get("balanced", [])),
         "samples_checked": len(loaded.get("mirage", {}).get("selective_balanced_samples", [])),
         "matrix_checked": len(loaded.get("mirage", {}).get("optimization_matrix", [])),

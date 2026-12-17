@@ -9,11 +9,11 @@
 3. **SentinelCore Control Center (`backend/` + `dashboard/`)** — Bearer-token authenticated REST API (`v1.3.0`) with RBAC, strict `org_id` isolation, `413` body limits, TLS reverse-proxy template (`deploy/Caddyfile`), and a live GitHub Pages console fed from CI-attested artifacts.
 
 <!-- BEGIN_CANONICAL_METRICS:README -->
-> **Canonical Snapshot Metrics (`Android` / `aarch64`, commit `b23a166`, `ci_run_id=None`, clean core `True`):**
+> **Canonical Snapshot Metrics (`Android` / `aarch64`, commit `b7540f9`, `ci_run_id=None`, clean core `True`):**
 > *(Note: committed JSON reflects local `Android/aarch64` reproduction; GitHub Actions regenerates & Sigstore-attests live `Linux/x86_64` + `Z3`/`radare2` reports on GitHub Pages. Sub-percent negative balanced deltas reflect timing noise, not speedups.)*
-> - **SHA-256 Merkle Batch (`-O2`):** `+131.09%` (`full`) → **`-0.96%`** (`balanced` loop-aware)
+> - **SHA-256 Merkle Batch (`-O2`):** `+131.10%` (`full`) → **`+1.62%`** (`balanced` loop-aware)
 > - **40-Kernel Native CFG & Constant Blinding:** `+86.67%` stripped BB expansion (`r=0.968` vs LLVM `dot-cfg`) | `0/50` (`0.0`) stripped constant exposure
-> - **Structural IR (`opt -O3`) & MBA Pattern Oracle:** `+95.85%` stripped insns | `422 → 137` pattern hits post-`O3`
+> - **Structural IR (`opt -O3`) & MBA Pattern Oracle:** `+95.87%` stripped insns | `422 → 137` pattern hits post-`O3`
 <!-- END_CANONICAL_METRICS:README -->
 
 ## Quickstart & Independent Provenance Verification

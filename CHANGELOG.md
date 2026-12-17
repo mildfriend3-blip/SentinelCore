@@ -7,7 +7,7 @@
 - JWKS DNS resolution now fails closed; every DNS answer is checked and mixed public/private answers are rejected.
 - JWKS retrieval connects directly to a validated IP address to prevent DNS-rebinding time-of-check/time-of-use gaps, while preserving HTTPS SNI and certificate hostname verification.
 - Redirects are not followed, response size is bounded, and malformed/user-info URLs and non-object JSON responses are rejected.
-- JWKS TLS now explicitly requires TLS 1.2 or newer; added focused egress/TLS regression tests and made them mandatory in CI.
+- JWKS TLS now explicitly requires TLS 1.2 or newer; added 11 focused egress/TLS regression tests and made them mandatory in CI.
 - Added [v2.0.0 release gates](docs/v2.0.0-release-gates.md), explicitly separating automated checks from live infrastructure and independent-review requirements.
 
 ### Release status

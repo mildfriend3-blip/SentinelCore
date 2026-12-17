@@ -79,6 +79,7 @@ class TestJwksEgress(unittest.TestCase):
         self.assertGreaterEqual(context.minimum_version, auth.ssl.TLSVersion.TLSv1_2)
         self.assertEqual(context.verify_mode, auth.ssl.CERT_REQUIRED)
         self.assertTrue(context.check_hostname)
+        self.assertTrue(context.get_ca_certs(), "JWKS TLS context must load trusted CA certificates")
 
     def test_dns_resolution_failure_fails_closed(self) -> None:
         with mock.patch("auth.socket.getaddrinfo", side_effect=socket.gaierror("simulated DNS failure")):

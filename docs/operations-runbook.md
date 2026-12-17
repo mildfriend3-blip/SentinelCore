@@ -1,4 +1,4 @@
-# SentinelCore Operations Runbook (`v1.6.0`)
+# SentinelCore Operations Runbook (`v2.0.0-rc.1`)
 
 ## 0. v2.0.0 Candidate JWKS Egress Requirement
 

@@ -6,22 +6,22 @@
     "cpu_count": 8,
     "python_version": "3.14.10",
     "clang_version": "clang version 21.1.8",
-    "git_commit": "59b969c5ca0ec2f0c2dca0987cea232f133fb8e8",
+    "git_commit": "af04dc862e9d8f1137b821d9892edf6825f3daf8",
     "git_core_dirty": false,
-    "source_tree_sha256": "c3a4687e3cd0499c42419dbb2b3bfa18b8f6998deba83432729149fdf085ac1d",
+    "source_tree_sha256": "a40ec0a7057a8e87d36d58b53e9f221d9a3a592a10d9c9a391260260f5976bad",
     "ci_run_id": null,
-    "generated_at_utc": "2026-12-17T03:37:30Z"
+    "generated_at_utc": "2026-12-17T03:57:56Z"
   },
   "artifacts_sha256": {
-    "benchmarks/latest_results.json": "827cfeb999bab50311c52b1de059109304b9b7fde38a2181eb80ed99973adee3",
-    "dashboard/benchmarks.json": "827cfeb999bab50311c52b1de059109304b9b7fde38a2181eb80ed99973adee3",
-    "docs/benchmark-report.md": "339a045d214b12b23df478ff95303cd1011465ba923a89cda5dd5e0f5bfe4f90"
+    "benchmarks/latest_results.json": "48a1fe2234013d30b09b37dc106eccc6eef6295f254a96870eabab9f66ab6113",
+    "dashboard/benchmarks.json": "48a1fe2234013d30b09b37dc106eccc6eef6295f254a96870eabab9f66ab6113",
+    "docs/benchmark-report.md": "13e09ee61a311112a21249fc1ca045cd31f28ee5300423122260a5e01be19c7b"
   },
   "signature": {
     "algorithm": "Ed25519",
     "key_origin": "ephemeral-run-ed25519",
     "trust_level": "local-integrity-only (verify CI run via `gh attestation verify`)",
-    "ed25519_public_key_hex": "333af8b028a14d18c43cf0a60b16d426321c1ce352db6e4593cbfde99141dd50",
-    "signature_hex": "1728a040dd6dbc543233f1be6b33a6a5068f69005664d0eeec65fbf8428fdf54b2a9add0f1de1e7f63e5f70652a2f6c781ca6410b0fa33f9c20c4fb4984b9702"
+    "ed25519_public_key_hex": "a6f22d28c38b0714f3092901efd5d41b5a88dd1ddbf56992e328cfed0d3486cf",
+    "signature_hex": "96e391202d0c164a0eeecb03d1978a978310ff16e00a061db5ce7e9c9ca737389134ddb232b10a53c070bf43885ed660af6c5c883bf88f7b4d9eda88ea143f01"
   }
 }

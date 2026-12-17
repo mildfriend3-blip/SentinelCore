@@ -290,7 +290,10 @@ typedef uint64_t (*cold_audit_t)(uint64_t, uint64_t, uint64_t);
 
 __attribute__((noinline))
 static uint32_t hot_stream_step(uint32_t s, uint32_t k) {
-    return ((s ^ (s << 7)) + k) ^ 0x45D9F3Bu;
+    s ^= (s << 7) ^ k;
+    s = (s + 0x9E3779B9u) ^ (s >> 11);
+    s ^= (s << 13);
+    return (s + (s >> 5)) ^ 0x45D9F3Bu;
 }
 
 __attribute__((noinline))
@@ -309,7 +312,7 @@ int main(void) {
 
     volatile hot_cb_t hot_fp = hot_stream_step;
     uint32_t acc = 0x13579BDFu;
-    for (uint32_t i = 0; i < 10000000u; i++) {
+    for (uint32_t i = 0; i < 4000000u; i++) {
         acc = hot_fp(acc, i);
     }
 

@@ -100,6 +100,17 @@ class TestJwksEgress(unittest.TestCase):
             with self.assertRaises(auth.SSRFBlockedError):
                 auth.validate_jwks_url("https://idp.example.test/jwks.json")
 
+    def test_loopback_hostname_cannot_resolve_to_public_address(self) -> None:
+        answers = [
+            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("127.0.0.1", 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", 0)),
+        ]
+        with mock.patch("auth.socket.getaddrinfo", return_value=answers):
+            with self.assertRaises(auth.SSRFBlockedError):
+                auth.validate_jwks_url(
+                    f"http://localhost:{self.port}/jwks", allow_loopback_http=True
+                )
+
     def test_jwks_connection_uses_validated_ip_not_hostname(self) -> None:
         url = f"http://localhost:{self.port}/jwks"
         original = socket.create_connection

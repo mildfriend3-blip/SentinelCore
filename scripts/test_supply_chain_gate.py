@@ -70,7 +70,7 @@ class TestSupplyChainSecurityGate(unittest.TestCase):
         sbom = build_sbom()
         self.assertEqual(sbom["bomFormat"], "CycloneDX")
         self.assertEqual(sbom["metadata"]["component"]["version"], "2.0.0-rc.1")
-        self.assertEqual(sbom["tools"][0]["version"], "2.0.0-rc.1")
+        self.assertEqual(sbom["metadata"]["tools"][0]["version"], "2.0.0-rc.1")
         source_components = [c for c in sbom["components"] if c["name"].startswith("sentinelcore/")]
         self.assertTrue(source_components)
         self.assertTrue(all(c["version"] == "2.0.0-rc.1" for c in source_components))

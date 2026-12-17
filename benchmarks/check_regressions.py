@@ -12,22 +12,80 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _is_finite_number(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
+
+
 def _check_sample_quality(entry: dict[str, Any], *, label: str) -> list[str]:
     errs: list[str] = []
     trials = int(entry.get("timing_trials", 0))
     if trials < 30:
         errs.append(f"{label} timing_trials={trials} < 30 minimum sample-quality requirement")
+    if entry.get("all_runs_succeeded") is not True:
+        errs.append(f"{label} did not succeed cleanly across all benchmark subprocess runs")
+    if entry.get("statistics_valid") is not True:
+        errs.append(f"{label} flagged statistics_valid!=True")
     if not entry.get("behaviour_preserved") or not entry.get("all_trials_consistent"):
         errs.append(f"{label} failed behaviour preservation or trial consistency")
     if entry.get("measurement_status") == "fail":
         errs.append(f"{label} measurement_status=fail: {entry.get('inconclusive_reason') or 'statistical gate failed'}")
-    for stat_key in ("baseline_timing_stats", "mirage_timing_stats"):
-        stats = entry.get(stat_key) or {}
+    if entry.get("execution_order_mode") != "randomized_interleaved_paired":
+        errs.append(f"{label} missing randomized_interleaved_paired execution_order_mode")
+    orders = entry.get("pairing_order_ab_ba")
+    if not isinstance(orders, list) or len(orders) != trials or any(o not in ("AB", "BA") for o in orders):
+        errs.append(f"{label} incomplete or invalid pairing_order_ab_ba")
+    for ov_field in ("execution_time_overhead_pct", "wall_execution_time_overhead_pct"):
+        if not _is_finite_number(entry.get(ov_field)):
+            errs.append(f"{label} missing finite {ov_field}")
+
+    for stat_key in (
+        "baseline_timing_stats",
+        "mirage_timing_stats",
+        "baseline_wall_timing_stats",
+        "mirage_wall_timing_stats",
+    ):
+        stats = entry.get(stat_key)
+        if not isinstance(stats, dict):
+            errs.append(f"{label} missing {stat_key}")
+            continue
+        if stats.get("valid") is False:
+            errs.append(f"{label} {stat_key} marked valid=False")
         raw = stats.get("raw_timings_ms")
-        if not isinstance(raw, list) or len(raw) != trials:
-            errs.append(f"{label} missing raw_timings_ms ({len(raw) if isinstance(raw, list) else 'none'} != {trials}) in {stat_key}")
-        if float(stats.get("median_ms") or 0.0) <= 0.0:
+        if (
+            not isinstance(raw, list)
+            or len(raw) != trials
+            or any((not _is_finite_number(v) or float(v) <= 0.0) for v in raw)
+        ):
+            errs.append(f"{label} missing/invalid raw_timings_ms ({len(raw) if isinstance(raw, list) else 'none'} != {trials}) in {stat_key}")
+        if not _is_finite_number(stats.get("median_ms")) or float(stats.get("median_ms") or 0.0) <= 0.0:
             errs.append(f"{label} invalid non-positive median_ms in {stat_key}")
+        if not _is_finite_number(stats.get("mean_ms")) or float(stats.get("mean_ms") or 0.0) <= 0.0:
+            errs.append(f"{label} invalid non-positive mean_ms in {stat_key}")
+
+    for paired_key, base_key, mir_key in (
+        ("paired_timing_stats", "baseline_timing_stats", "mirage_timing_stats"),
+        ("paired_wall_timing_stats", "baseline_wall_timing_stats", "mirage_wall_timing_stats"),
+    ):
+        paired = entry.get(paired_key)
+        if not isinstance(paired, dict):
+            errs.append(f"{label} missing {paired_key}")
+            continue
+        if paired.get("valid") is False:
+            errs.append(f"{label} {paired_key} marked valid=False")
+        diffs = paired.get("paired_diffs_ms")
+        if not isinstance(diffs, list) or len(diffs) != trials or any(not _is_finite_number(d) for d in diffs):
+            errs.append(f"{label} incomplete paired_diffs_ms in {paired_key}")
+        ci = paired.get("paired_ci95_pct")
+        if not isinstance(ci, list) or len(ci) != 2 or any(not _is_finite_number(x) for x in ci):
+            errs.append(f"{label} missing or malformed paired_ci95_pct in {paired_key}")
+        base_stats = entry.get(base_key) or {}
+        mir_stats = entry.get(mir_key) or {}
+        if _is_finite_number(base_stats.get("mean_ms")) and _is_finite_number(paired.get("baseline_mean_ms")):
+            if abs(float(paired["baseline_mean_ms"]) - float(base_stats["mean_ms"])) > 0.05:
+                errs.append(f"{label} inconsistent baseline_mean_ms between {paired_key} and {base_key}")
+        if _is_finite_number(mir_stats.get("mean_ms")) and _is_finite_number(paired.get("mirage_mean_ms")):
+            if abs(float(paired["mirage_mean_ms"]) - float(mir_stats["mean_ms"])) > 0.05:
+                errs.append(f"{label} inconsistent mirage_mean_ms between {paired_key} and {mir_key}")
     return errs
 
 
@@ -42,28 +100,36 @@ def _statistical_overhead_gate(
     hard_cap_pct: float,
     min_abs_delta_ms: float,
 ) -> str | None:
-    """Enforce overhead bound using paired Student-t 95% CI (or Welch CI fallback)."""
+    """Enforce overhead bound using verified paired Student-t 95% CI (failing closed on missing paired data)."""
     base_stats = entry.get(stats_pair[0]) or {}
     mir_stats = entry.get(stats_pair[1]) or {}
-    overhead_pct = float(entry.get(overhead_field, 999.0))
+    if not _is_finite_number(entry.get(overhead_field)):
+        return f"{label} ({overhead_field}) missing finite overhead value"
+    overhead_pct = float(entry[overhead_field])
     base_mean = float(base_stats.get("mean_ms") or entry.get("baseline_avg_ms") or 0.0)
     mir_mean = float(mir_stats.get("mean_ms") or entry.get("mirage_avg_ms") or 0.0)
-    base_sd = float(base_stats.get("stdev_ms") or 0.0)
-    mir_sd = float(mir_stats.get("stdev_ms") or 0.0)
-    base_n = max(1, int(base_stats.get("trials") or entry.get("timing_trials") or 1))
-    mir_n = max(1, int(mir_stats.get("trials") or entry.get("timing_trials") or 1))
-    delta_ms = mir_mean - base_mean
+    trials = int(entry.get("timing_trials") or 0)
 
     paired = entry.get(paired_field) if paired_field else None
-    use_paired = (
-        isinstance(paired, dict)
-        and isinstance(paired.get("paired_ci95_pct"), list)
-        and len(paired["paired_ci95_pct"]) == 2
-        and abs(float(paired.get("baseline_mean_ms", -1.0)) - base_mean) < 0.05
-        and abs(float(paired.get("mirage_mean_ms", -1.0)) - mir_mean) < 0.05
-    )
-    if use_paired:
-        delta_ms = float(paired.get("paired_mean_diff_ms", delta_ms))
+    if not isinstance(paired, dict):
+        return f"{label} ({overhead_field}) missing required paired statistics '{paired_field}'"
+    diffs = paired.get("paired_diffs_ms")
+    ci = paired.get("paired_ci95_pct")
+    if (
+        not isinstance(diffs, list)
+        or len(diffs) != trials
+        or trials <= 0
+        or not isinstance(ci, list)
+        or len(ci) != 2
+        or not all(_is_finite_number(x) for x in ci)
+    ):
+        return f"{label} ({overhead_field}) incomplete paired confidence data in '{paired_field}'"
+    if abs(float(paired.get("baseline_mean_ms", -1.0)) - base_mean) > 0.05 or abs(
+        float(paired.get("mirage_mean_ms", -1.0)) - mir_mean
+    ) > 0.05:
+        return f"{label} ({overhead_field}) inconsistent paired vs unpaired means in '{paired_field}'"
+
+    delta_ms = float(paired.get("paired_mean_diff_ms", mir_mean - base_mean))
 
     if overhead_pct > hard_cap_pct and delta_ms > 1.0:
         return f"{label} ({overhead_field}) {overhead_pct:+.2f}% (+{delta_ms:.2f}ms) exceeds +{hard_cap_pct:.1f}% hard cap"
@@ -71,13 +137,7 @@ def _statistical_overhead_gate(
     if overhead_pct <= max_overhead_pct:
         return None
 
-    if use_paired:
-        ci95_low_pct = float(paired["paired_ci95_pct"][0])
-    else:
-        se_diff = math.sqrt((base_sd * base_sd) / base_n + (mir_sd * mir_sd) / mir_n)
-        t_crit = 2.045 if min(base_n, mir_n) >= 30 else 2.145
-        ci95_low_delta = delta_ms - t_crit * se_diff
-        ci95_low_pct = ((ci95_low_delta / base_mean) * 100.0) if base_mean > 0 else overhead_pct
+    ci95_low_pct = float(ci[0])
 
     timing_source = str(entry.get("timing_source", ""))
     if (timing_source.startswith("subprocess_wall_") or overhead_field == "wall_execution_time_overhead_pct") and base_mean < 5.0 and delta_ms <= 0.5:
@@ -172,9 +232,15 @@ def check_thresholds(data: dict[str, Any]) -> list[str]:
     if not deobf.get("all_behaviours_preserved"):
         failures.append("40-kernel corpus behaviour check failed")
 
-    for s_full in mir.get("samples", []):
+    samples_full = mir.get("samples", [])
+    if len(samples_full) < 5:
+        failures.append(f"Expected >=5 full individual samples, found {len(samples_full)}")
+    for s_full in samples_full:
         failures.extend(_check_sample_quality(s_full, label=f"sample:{s_full['sample']} (full)"))
-    for s_mat in mir.get("optimization_matrix", []):
+    opt_matrix = mir.get("optimization_matrix", [])
+    if len(opt_matrix) < 15:
+        failures.append(f"Expected >=15 optimization_matrix entries, found {len(opt_matrix)}")
+    for s_mat in opt_matrix:
         failures.extend(_check_sample_quality(s_mat, label=f"matrix:{s_mat['sample']} ({s_mat.get('opt_level')})"))
 
     samples_bal = mir.get("selective_balanced_samples", [])
@@ -245,7 +311,10 @@ def check_thresholds(data: dict[str, Any]) -> list[str]:
         if size_ov > 25.0:
             failures.append(f"{lbl} binary size overhead {size_ov:+.2f}% exceeds +25.0% gate")
 
-    for wf in mir.get("realistic_workloads", {}).get("full", []):
+    wl_full = mir.get("realistic_workloads", {}).get("full", [])
+    if len(wl_full) < 3:
+        failures.append(f"Expected >=3 realistic full workloads, found {len(wl_full)}")
+    for wf in wl_full:
         failures.extend(_check_sample_quality(wf, label=f"workload:{wf['sample']} (full)"))
         size_ov = float(wf.get("binary_size_overhead_pct", 999.0))
         if size_ov > 35.0:

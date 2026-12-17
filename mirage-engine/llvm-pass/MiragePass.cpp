@@ -135,10 +135,13 @@ public:
       if (CallFT->getReturnType() != CandFT->getReturnType())
         return false;
 
-      // Match return ABI attributes affecting register widening/sign-extension
-      for (Attribute::AttrKind RetAttr :
-           {Attribute::ZExt, Attribute::SExt, Attribute::InReg}) {
+      // Match return ABI attributes and attribute payloads (extension, register placement).
+      static constexpr Attribute::AttrKind ABIRetAttrs[] = {
+          Attribute::ZExt, Attribute::SExt, Attribute::InReg};
+      for (Attribute::AttrKind RetAttr : ABIRetAttrs) {
         if (CB->hasRetAttr(RetAttr) != Candidate->hasRetAttribute(RetAttr))
+          return false;
+        if (CB->getRetAttr(RetAttr) != Candidate->getRetAttribute(RetAttr))
           return false;
       }
 
@@ -152,22 +155,45 @@ public:
       if (CallFT->isVarArg() && CB->arg_size() < CandFT->getNumParams())
         return false;
 
+      // Compare ABI parameter attributes and their full attribute payloads
+      // (types for sret/byval/byref/inalloca/preallocated, and alignment for aggregate/stack ABI roles).
+      static constexpr Attribute::AttrKind ABIParamAttrs[] = {
+          Attribute::StructRet, Attribute::ByVal, Attribute::ByRef,
+          Attribute::InAlloca, Attribute::Preallocated,
+          Attribute::SwiftSelf, Attribute::SwiftAsync, Attribute::SwiftError,
+          Attribute::InReg, Attribute::SExt, Attribute::ZExt,
+          Attribute::Nest, Attribute::Returned};
       for (unsigned i = 0; i < CandFT->getNumParams(); i++) {
         if (CallFT->getParamType(i) != CandFT->getParamType(i))
           return false;
-        for (Attribute::AttrKind ParamAttr :
-             {Attribute::StructRet, Attribute::ByVal, Attribute::InAlloca,
-              Attribute::ZExt, Attribute::SExt, Attribute::InReg,
-              Attribute::SwiftSelf, Attribute::SwiftError}) {
+        for (Attribute::AttrKind ParamAttr : ABIParamAttrs) {
           if (CB->paramHasAttr(i, ParamAttr) != Candidate->hasParamAttribute(i, ParamAttr))
+            return false;
+          if (CB->getParamAttr(i, ParamAttr) != Candidate->getParamAttribute(i, ParamAttr))
             return false;
         }
         if (CB->getParamStructRetType(i) != Candidate->getParamStructRetType(i))
           return false;
         if (CB->getParamByValType(i) != Candidate->getParamByValType(i))
           return false;
+        if (CB->getParamByRefType(i) != Candidate->getParamByRefType(i))
+          return false;
         if (CB->getParamInAllocaType(i) != Candidate->getParamInAllocaType(i))
           return false;
+        if (CB->getParamPreallocatedType(i) != Candidate->getParamPreallocatedType(i))
+          return false;
+        const bool HasABIAggregateAlignRole =
+            Candidate->hasParamAttribute(i, Attribute::ByVal) ||
+            Candidate->hasParamAttribute(i, Attribute::ByRef) ||
+            Candidate->hasParamAttribute(i, Attribute::StructRet) ||
+            Candidate->hasParamAttribute(i, Attribute::InAlloca) ||
+            Candidate->hasParamAttribute(i, Attribute::Preallocated);
+        if (HasABIAggregateAlignRole) {
+          if (CB->getParamAlign(i) != Candidate->getParamAlign(i))
+            return false;
+          if (CB->getParamStackAlign(i) != Candidate->getParamStackAlign(i))
+            return false;
+        }
       }
       return true;
     };

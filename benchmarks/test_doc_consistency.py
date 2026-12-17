@@ -51,11 +51,26 @@ class TestBenchmarkDocConsistency(unittest.TestCase):
         ):
             for s in bucket:
                 s["timing_trials"] = 30
+                s["all_runs_succeeded"] = True
+                s["statistics_valid"] = True
+                s["execution_order_mode"] = "randomized_interleaved_paired"
+                s["pairing_order_ab_ba"] = ["AB", "BA"] * 15
                 for sk in ("baseline_timing_stats", "mirage_timing_stats", "baseline_wall_timing_stats", "mirage_wall_timing_stats"):
                     st = s.get(sk)
                     if st:
                         st["trials"] = 30
+                        st["valid"] = True
                         st["raw_timings_ms"] = [float(st.get("mean_ms") or 1.0)] * 30
+                for pk, bk, mk in (
+                    ("paired_timing_stats", "baseline_timing_stats", "mirage_timing_stats"),
+                    ("paired_wall_timing_stats", "baseline_wall_timing_stats", "mirage_wall_timing_stats"),
+                ):
+                    bm = float(s[bk]["mean_ms"])
+                    mm = float(s[mk]["mean_ms"])
+                    diff = round(mm - bm, 3)
+                    s[pk] = _summarize_paired_diffs([bm] * 30, [mm] * 30, warmup=3)
+                    s[pk]["valid"] = True
+                    s[pk]["paired_mean_diff_ms"] = diff
         self.assertEqual(check_thresholds(clean), [])
 
         other_env = copy.deepcopy(clean)
@@ -74,31 +89,99 @@ class TestBenchmarkDocConsistency(unittest.TestCase):
         xs["execution_time_overhead_pct"] = 34.43
         xs["baseline_avg_ms"] = 9.147
         xs["mirage_avg_ms"] = 12.296
-        xs["baseline_timing_stats"].update({"mean_ms": 9.167, "stdev_ms": 0.068})
-        xs["mirage_timing_stats"].update({"mean_ms": 12.321, "stdev_ms": 0.065})
+        xs["baseline_timing_stats"].update({"mean_ms": 9.167, "stdev_ms": 0.068, "raw_timings_ms": [9.167] * 30})
+        xs["mirage_timing_stats"].update({"mean_ms": 12.321, "stdev_ms": 0.065, "raw_timings_ms": [12.321] * 30})
+        xs["paired_timing_stats"] = _summarize_paired_diffs([9.167] * 30, [12.321] * 30, warmup=3)
         errs = check_thresholds(regressed)
         self.assertTrue(any("xorshift_cipher.c" in e and "execution_time_overhead_pct" in e for e in errs), msg=f"Got: {errs}")
 
         wall_reg = copy.deepcopy(clean)
         xs_w = next(s for s in wall_reg["mirage"]["selective_balanced_samples"] if s["sample"] == "xorshift_cipher.c")
         xs_w["wall_execution_time_overhead_pct"] = 35.0
-        xs_w["baseline_wall_timing_stats"].update({"mean_ms": 15.0, "stdev_ms": 0.2})
-        xs_w["mirage_wall_timing_stats"].update({"mean_ms": 20.5, "stdev_ms": 0.2})
+        xs_w["baseline_wall_timing_stats"].update({"mean_ms": 15.0, "stdev_ms": 0.2, "raw_timings_ms": [15.0] * 30})
+        xs_w["mirage_wall_timing_stats"].update({"mean_ms": 20.5, "stdev_ms": 0.2, "raw_timings_ms": [20.5] * 30})
+        xs_w["paired_wall_timing_stats"] = _summarize_paired_diffs([15.0] * 30, [20.5] * 30, warmup=3)
         w_errs = check_thresholds(wall_reg)
         self.assertTrue(any("wall_execution_time_overhead_pct" in e for e in w_errs), msg=f"Got: {w_errs}")
 
         noisy = copy.deepcopy(clean)
         crc = next(s for s in noisy["mirage"]["selective_balanced_samples"] if s["sample"] == "crc_checksum.c")
-        crc["timing_source"] = "subprocess_wall_median (N=30 measured, 3 warmup)"
+        crc["timing_source"] = "subprocess_wall_paired_median (N=30 paired, 3 warmup)"
         crc["execution_time_overhead_pct"] = 18.0
         crc["wall_execution_time_overhead_pct"] = 18.0
         crc["baseline_avg_ms"] = 1.10
         crc["mirage_avg_ms"] = 1.30
-        crc["baseline_timing_stats"].update({"mean_ms": 1.12, "stdev_ms": 0.35})
-        crc["mirage_timing_stats"].update({"mean_ms": 1.32, "stdev_ms": 0.40})
-        crc["baseline_wall_timing_stats"].update({"mean_ms": 1.12, "stdev_ms": 0.35})
-        crc["mirage_wall_timing_stats"].update({"mean_ms": 1.32, "stdev_ms": 0.40})
+        crc["baseline_timing_stats"].update({"mean_ms": 1.12, "stdev_ms": 0.35, "raw_timings_ms": [1.12] * 30})
+        crc["mirage_timing_stats"].update({"mean_ms": 1.32, "stdev_ms": 0.40, "raw_timings_ms": [1.32] * 30})
+        crc["baseline_wall_timing_stats"].update({"mean_ms": 1.12, "stdev_ms": 0.35, "raw_timings_ms": [1.12] * 30})
+        crc["mirage_wall_timing_stats"].update({"mean_ms": 1.32, "stdev_ms": 0.40, "raw_timings_ms": [1.32] * 30})
+        crc["paired_timing_stats"] = _summarize_paired_diffs([1.12] * 30, [1.32] * 30, warmup=3)
+        crc["paired_wall_timing_stats"] = _summarize_paired_diffs([1.12] * 30, [1.32] * 30, warmup=3)
         self.assertEqual(check_thresholds(noisy), [])
+
+    def test_gate_rejects_incomplete_missing_paired_and_tests_borderline_cis(self) -> None:
+        base = json.loads((ROOT / "benchmarks" / "latest_results.json").read_text(encoding="utf-8"))
+        clean = copy.deepcopy(base)
+        for bucket in (
+            clean["mirage"]["samples"],
+            clean["mirage"]["selective_balanced_samples"],
+            clean["mirage"]["optimization_matrix"],
+            clean["mirage"]["realistic_workloads"]["full"],
+            clean["mirage"]["realistic_workloads"]["balanced"],
+        ):
+            for s in bucket:
+                s["all_runs_succeeded"] = True
+                s["statistics_valid"] = True
+
+        # 1) Missing paired_timing_stats must fail validation
+        missing_paired = copy.deepcopy(clean)
+        target = missing_paired["mirage"]["selective_balanced_samples"][0]
+        target.pop("paired_timing_stats", None)
+        errs_mp = check_thresholds(missing_paired)
+        self.assertTrue(any("paired_timing_stats" in e for e in errs_mp), msg=f"Expected failure on missing paired stats: {errs_mp}")
+
+        # 2) Incomplete paired_diffs_ms or failed process cannot pass silently
+        incomplete_diffs = copy.deepcopy(clean)
+        t2 = incomplete_diffs["mirage"]["selective_balanced_samples"][0]
+        t2["paired_timing_stats"]["paired_diffs_ms"] = t2["paired_timing_stats"]["paired_diffs_ms"][:5]
+        self.assertTrue(any("incomplete paired_diffs_ms" in e for e in check_thresholds(incomplete_diffs)))
+
+        failed_proc = copy.deepcopy(clean)
+        t3 = failed_proc["mirage"]["selective_balanced_samples"][0]
+        t3["all_runs_succeeded"] = False
+        t3["statistics_valid"] = False
+        errs_fp = check_thresholds(failed_proc)
+        self.assertTrue(any("did not succeed" in e or "statistics_valid" in e for e in errs_fp), msg=f"Got: {errs_fp}")
+
+        # 3) Missing execution_order_mode fails validation
+        bad_order = copy.deepcopy(clean)
+        bad_order["mirage"]["selective_balanced_samples"][0]["execution_order_mode"] = "sequential"
+        self.assertTrue(any("execution_order_mode" in e for e in check_thresholds(bad_order)))
+
+        # 4) Borderline CIs around +15%: overlapping CI is inconclusive (not regression fail), while strictly >15% fails
+        border = copy.deepcopy(clean)
+        xs = next(s for s in border["mirage"]["selective_balanced_samples"] if s["sample"] == "xorshift_cipher.c")
+        xs["timing_source"] = "internal_clock_monotonic_paired (N=30 paired, 3 warmup)"
+        b_vals = [10.0] * 30
+        m_border = [11.7 + (1.2 if i % 2 == 0 else -1.2) for i in range(30)]
+        xs["baseline_timing_stats"] = _summarize_timings(b_vals, warmup=3)
+        xs["mirage_timing_stats"] = _summarize_timings(m_border, warmup=3)
+        xs["paired_timing_stats"] = _summarize_paired_diffs(b_vals, m_border, warmup=3)
+        xs["execution_time_overhead_pct"] = 17.0
+        xs["measurement_status"] = "inconclusive"
+        xs["inconclusive_reason"] = "borderline CI spans <= +15.0%"
+        self.assertLessEqual(xs["paired_timing_stats"]["paired_ci95_pct"][0], 15.0)
+        self.assertEqual(check_thresholds(border), [])
+        self.assertTrue(any("xorshift_cipher.c" in item for item in find_inconclusive_measurements(border)))
+
+        # Tightly above +15.0% CI lower bound (+16.5% lower bound) must fail threshold gate
+        m_strict_fail = [11.9 + (0.05 if i % 2 == 0 else -0.05) for i in range(30)]
+        xs["mirage_timing_stats"] = _summarize_timings(m_strict_fail, warmup=3)
+        xs["paired_timing_stats"] = _summarize_paired_diffs(b_vals, m_strict_fail, warmup=3)
+        xs["execution_time_overhead_pct"] = 19.0
+        xs["measurement_status"] = "pass"
+        self.assertGreater(xs["paired_timing_stats"]["paired_ci95_pct"][0], 15.0)
+        self.assertTrue(any("statistically significant regression" in e for e in check_thresholds(border)))
 
     def test_paired_stats_tighten_ci_under_drift_and_classify_inconclusive(self) -> None:
         # Shared positive background drift of +0..+10ms affects both base & mirage equally per pair

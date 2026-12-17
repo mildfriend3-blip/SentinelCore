@@ -277,6 +277,96 @@ int main(void) {
             assert m_cold is not None
             self.assertIn("store volatile", m_cold.group(0))
 
+    def test_indirect_call_precision_keeps_unrelated_cold_handlers_protected(self) -> None:
+        # Mixed application: hot loop dispatches cb_hot(u32, u32) 2M times, while unrelated cold dispatch table
+        # holds address-taken cold_audit(u64, u64, u64) and cold_verify(i32) handlers that should remain obfuscated.
+        c_src = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <time.h>
+
+typedef uint32_t (*hot_cb_t)(uint32_t, uint32_t);
+typedef uint64_t (*cold_audit_t)(uint64_t, uint64_t, uint64_t);
+
+__attribute__((noinline))
+static uint32_t hot_stream_step(uint32_t s, uint32_t k) {
+    return ((s ^ (s << 7)) + k) ^ 0x45D9F3Bu;
+}
+
+__attribute__((noinline))
+static uint64_t cold_audit_handler(uint64_t a, uint64_t b, uint64_t c) {
+    return ((a ^ b) + (c ^ 0x89ABCDEF01234567ULL)) - 0x1122334455667788ULL;
+}
+
+__attribute__((noinline))
+static uint64_t cold_policy_handler(uint64_t a, uint64_t b, uint64_t c) {
+    return (a + b + c) ^ 0x0F0E0D0C0B0A0908ULL;
+}
+
+int main(void) {
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+
+    volatile hot_cb_t hot_fp = hot_stream_step;
+    uint32_t acc = 0x13579BDFu;
+    for (uint32_t i = 0; i < 2000000u; i++) {
+        acc = hot_fp(acc, i);
+    }
+
+    static const cold_audit_t cold_table[2] = {cold_audit_handler, cold_policy_handler};
+    volatile int idx = (int)(acc & 1u);
+    uint64_t tag = cold_table[idx]((uint64_t)acc, 0xCAFEBABE12345678ULL, 42ULL);
+
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    double ms = ((t1.tv_sec - t0.tv_sec) * 1000.0) + ((t1.tv_nsec - t0.tv_nsec) / 1e6);
+    printf("mixed=%08x:%016llx internal_ms=%.3f\n", acc, (unsigned long long)tag, ms);
+    return 0;
+}
+"""
+        plugin = MIRAGE_DIR / "libMirageCC.so"
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            src = td_path / "mixed_indirect.c"
+            src.write_text(c_src, encoding="utf-8")
+            base_bin = td_path / "mixed_base"
+            bal_bin = td_path / "mixed_bal"
+            bal_ll = td_path / "mixed_bal.ll"
+
+            subprocess.run(["clang", "-O2", str(src), "-o", str(base_bin)], check=True)
+            env_bal = dict(os.environ)
+            env_bal["MIRAGE_PROFILE"] = "balanced"
+            subprocess.run(
+                ["clang", "-O2", f"-fpass-plugin={plugin}", str(src), "-S", "-emit-llvm", "-o", str(bal_ll)],
+                env=env_bal,
+                check=True,
+            )
+            subprocess.run(["opt", "-passes=verify", str(bal_ll), "-disable-output"], check=True)
+            subprocess.run(
+                ["clang", "-O2", f"-fpass-plugin={plugin}", str(src), "-o", str(bal_bin)],
+                env=env_bal,
+                check=True,
+            )
+
+            ll_txt = bal_ll.read_text(encoding="utf-8")
+            m_hot = re.search(r"^define [^{\n]*@hot_stream_step\(.*?^\}", ll_txt, flags=re.MULTILINE | re.DOTALL)
+            self.assertIsNotNone(m_hot)
+            assert m_hot is not None
+            self.assertNotIn("store volatile", m_hot.group(0))
+
+            for cold_fn in ("@cold_audit_handler", "@cold_policy_handler"):
+                m_c = re.search(rf"^define [^{{\n]*{re.escape(cold_fn)}\(.*?^\}}", ll_txt, flags=re.MULTILINE | re.DOTALL)
+                self.assertIsNotNone(m_c, msg=f"Missing {cold_fn}")
+                assert m_c is not None
+                self.assertIn("store volatile", m_c.group(0), msg=f"Unrelated address-taken {cold_fn} lost protection")
+
+            out_b, rc_b, cons_b, _, int_b = _measure_runs(base_bin, runs=15, warmup=2)
+            out_m, rc_m, cons_m, _, int_m = _measure_runs(bal_bin, runs=15, warmup=2)
+            self.assertTrue(cons_b and cons_m)
+            self.assertEqual((out_b, rc_b), (out_m, rc_m))
+            assert int_b is not None and int_m is not None
+            overhead_pct = ((int_m["median_ms"] - int_b["median_ms"]) / max(int_b["median_ms"], 0.001)) * 100.0
+            self.assertLessEqual(overhead_pct, 15.0, msg=f"Hot indirect workload overhead exceeded +15%: {overhead_pct:.2f}%")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

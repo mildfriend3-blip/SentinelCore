@@ -60,6 +60,12 @@ class TestBenchmarkDocConsistency(unittest.TestCase):
         other_env["provenance"]["machine"] = "arm64" if clean["provenance"].get("machine") == "x86_64" else "x86_64"
         self.assertGreaterEqual(len(check_environment_compatibility(clean, other_env)), 2)
 
+        # Even when OS, arch, compiler, LLVM version, and CPU count match, differing cpu_model must be rejected
+        other_cpu = copy.deepcopy(clean)
+        other_cpu["provenance"]["cpu_model"] = f"{clean['provenance'].get('cpu_model', 'cpu')}-DIFFERENT"
+        cpu_errs = check_environment_compatibility(clean, other_cpu)
+        self.assertTrue(any("cpu_model" in e for e in cpu_errs), msg=f"Got: {cpu_errs}")
+
         regressed = copy.deepcopy(clean)
         xs = next(s for s in regressed["mirage"]["selective_balanced_samples"] if s["sample"] == "xorshift_cipher.c")
         xs["execution_time_overhead_pct"] = 34.43

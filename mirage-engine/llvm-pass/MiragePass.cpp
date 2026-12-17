@@ -100,7 +100,7 @@ public:
     // 2. Seed self-recursive and mutually recursive functions (cycles in static call graph).
     // 3. Fixed-point propagate reachability through direct and conservative indirect call edges.
     std::map<const Function *, std::vector<const Function *>> callGraph;
-    std::set<const Function *> hasIndirectCall;
+    std::map<const Function *, std::vector<const FunctionType *>> indirectCallTypes;
     std::set<const Function *> addressTakenFns;
     std::set<const Function *> calledInLoop;
 
@@ -120,6 +120,25 @@ public:
           return Stripped;
       }
       return nullptr;
+    };
+
+    auto isIndirectTargetCompatible = [](const FunctionType *CallFT, const Function *Candidate) -> bool {
+      if (!CallFT || !Candidate || !Candidate->hasAddressTaken())
+        return false;
+      const FunctionType *CandFT = Candidate->getFunctionType();
+      if (CallFT->getReturnType() != CandFT->getReturnType())
+        return false;
+      if (CandFT->isVarArg())
+        return CallFT->getNumParams() >= CandFT->getNumParams();
+      if (CallFT->isVarArg())
+        return CallFT->getNumParams() == CandFT->getNumParams();
+      if (CallFT->getNumParams() != CandFT->getNumParams())
+        return false;
+      for (unsigned i = 0; i < CallFT->getNumParams(); i++) {
+        if (CallFT->getParamType(i) != CandFT->getParamType(i))
+          return false;
+      }
+      return true;
     };
 
     for (Function &F : M) {
@@ -142,11 +161,14 @@ public:
               calledInLoop.insert(Callee);
             }
           } else {
-            // Indirect / function-pointer / unknown call target
-            hasIndirectCall.insert(&F);
+            // Indirect / function-pointer / unknown call target scoped by call-site FunctionType
+            const FunctionType *CallFT = CB->getFunctionType();
+            indirectCallTypes[&F].push_back(CallFT);
             if (inNaturalLoop) {
               for (const Function *AddrFn : addressTakenFns) {
-                calledInLoop.insert(AddrFn);
+                if (isIndirectTargetCompatible(CallFT, AddrFn)) {
+                  calledInLoop.insert(AddrFn);
+                }
               }
             }
           }
@@ -182,7 +204,7 @@ public:
       }
     }
 
-    // Fixed-point transitive propagation: callees of hot functions (direct or conservative indirect) are hot.
+    // Fixed-point transitive propagation: callees of hot functions (direct or signature-matched indirect) are hot.
     {
       std::queue<const Function *> work;
       for (const Function *Hot : calledInLoop) {
@@ -196,10 +218,13 @@ public:
             work.push(Next);
           }
         }
-        if (hasIndirectCall.count(Cur) > 0) {
-          for (const Function *AddrFn : addressTakenFns) {
-            if (calledInLoop.insert(AddrFn).second) {
-              work.push(AddrFn);
+        auto it = indirectCallTypes.find(Cur);
+        if (it != indirectCallTypes.end()) {
+          for (const FunctionType *CallFT : it->second) {
+            for (const Function *AddrFn : addressTakenFns) {
+              if (isIndirectTargetCompatible(CallFT, AddrFn) && calledInLoop.insert(AddrFn).second) {
+                work.push(AddrFn);
+              }
             }
           }
         }

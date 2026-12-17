@@ -79,7 +79,7 @@ def check_environment_compatibility(baseline_doc: dict[str, Any], current_doc: d
     bp = baseline_doc.get("provenance") or {}
     cp = current_doc.get("provenance") or {}
     mismatches: list[str] = []
-    for field in ("os", "machine", "clang_version", "llvm_version", "cpu_count"):
+    for field in ("os", "machine", "cpu_model", "clang_version", "llvm_version", "cpu_count"):
         if bp.get(field) != cp.get(field):
             mismatches.append(f"Incompatible benchmark provenance '{field}': baseline={bp.get(field)!r} vs current={cp.get(field)!r}")
     return mismatches

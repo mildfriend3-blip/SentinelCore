@@ -1,12 +1,12 @@
-# SentinelCore (v1.6.0 — Hardened Custody, Supply Chain & Production Guardrails)
+# SentinelCore (v2.0.0-rc.1 — Security-Hardened Release Candidate)
 
 > **"A cryptographic data-retention and tamper-evident audit platform paired with an experimental LLVM-based code-transformation research engine."**
 
-**SentinelCore** separates verified storage/audit engineering (**HalfLifeFS**) from experimental compiler transformation research (**MirageCC**) behind a multi-tenant, RBAC-authenticated Control Center (`v1.6.0`):
+**SentinelCore** separates verified storage/audit engineering (**HalfLifeFS**) from experimental compiler transformation research (**MirageCC**) behind a multi-tenant, RBAC-authenticated Control Center (v2.0.0 release candidate):
 
 1. **HalfLifeFS (`halflife-engine/`)** — Thread-safe (`RLock` + SQLite WAL + `PRAGMA secure_delete = ON`) cryptographic retention engine with per-record AES-256-GCM DEKs wrapped via local HKDF KEK (dev only), **HashiCorp Vault Transit (`VaultTransitKeyProvider`)**, or TLS-enforced KMS (`HttpKmsKeyProvider`, `require_tls=True`). Setting **`SENTINELCORE_PRODUCTION=1`** rejects in-process/co-located KEKs (`kek_resident_in_process=False`) and co-located checkpoints. Supports resumable `rotate_kek()`, `S3ObjectLockCheckpointSink`, `backup_restore_drill.py` (`RPO=0` committed events, `RTO<=10s` measured recovery, corrupted backup rejection, and explicit pre-erasure snapshot scope boundary).
 2. **MirageCC (`mirage-engine/`)** — C++ LLVM 21 New Pass Manager plugin (`libMirageCC.so`) defaulting to `MIRAGE_PROFILE=balanced` with `GlobalAlias`/`stripPointerCasts()` callee resolution, `switch` CFG preservation, `LoopInfo`/call-graph heat analysis, and `isIndirectTargetCompatible` ABI checks; fail-closed Alive2-style Z3 validation over the **restricted loop-free integer IR subset** (explicit negative `unsupported_ir` tests for `fadd`, `ptr`, `getelementptr`, `atomicrmw`); `-fsanitize=undefined` + `minimize_failing_case()` ddmin fuzzing; `N=30` randomized interleaved paired `AB`/`BA` trials + paired Student-t 95% CIs (`check_regressions.py`).
-3. **SentinelCore Control Center & Supply Chain (`backend/`, `dashboard/`, `.github/`)** — REST API (`v1.6.0`) with `AuthStore(production_mode=...)` (blocking static/bootstrap tokens in prod), SSRF/redirect/256KB-capped JWKS fetching (`validate_jwks_url`), `SlidingWindowRateLimiter` (`429 RATE_LIMITED`), `redact_sensitive_text()`, `.is_relative_to()` static traversal guard, `/api/dependencies` + `/api/operations`, `v1.6.0` GitHub Pages console with explicit Simulated WebCrypto badge, SHA-pinned CI workflows, **CodeQL (`python` + `c-cpp`)**, `pip-audit`, CycloneDX SBOM (`sbom.cdx.json`), and Sigstore OIDC attestations.
+3. **SentinelCore Control Center & Supply Chain (`backend/`, `dashboard/`, `.github/`)** — REST API (v2.0.0 candidate) with `AuthStore(production_mode=...)` (blocking static/bootstrap tokens in prod), SSRF/redirect/256KB-capped JWKS fetching (`validate_jwks_url`), `SlidingWindowRateLimiter` (`429 RATE_LIMITED`), `redact_sensitive_text()`, `.is_relative_to()` static traversal guard, `/api/dependencies` + `/api/operations`, `v1.6.0` GitHub Pages console with explicit Simulated WebCrypto badge, SHA-pinned CI workflows, **CodeQL (`python` + `c-cpp`)**, `pip-audit`, CycloneDX SBOM (`sbom.cdx.json`), and Sigstore OIDC attestations.
 
 <!-- BEGIN_CANONICAL_METRICS:README -->
 > **Canonical Snapshot Metrics (`Android` / `aarch64`, commit `48b7e1c`, `ci_run_id=None`, clean core `True`):**
@@ -16,8 +16,13 @@
 > - **Structural IR (`opt -O3`) & MBA Pattern Oracle:** `+95.83%` stripped insns | `422 → 137` pattern hits post-`O3`
 <!-- END_CANONICAL_METRICS:README -->
 
+## v2.0.0 Candidate Status
+
+This is a release candidate, not a production certification. See [the v2.0.0 release gates](docs/v2.0.0-release-gates.md) for repository checks and external verification still required. The JWKS fetch path now fails closed on DNS errors and pins outbound connections to validated IP addresses while retaining TLS hostname verification.
+
 ## Quickstart & Independent Provenance Verification
 
+- **v2.0.0 Release Gates:** [docs/v2.0.0-release-gates.md](docs/v2.0.0-release-gates.md)
 - **Architecture & Threat Boundaries:** [docs/architecture.md](docs/architecture.md) | [docs/threat-model.md](docs/threat-model.md) | [docs/limitations.md](docs/limitations.md)
 - **Engineering & Security Deep Dives:** [docs/crypto-design.md](docs/crypto-design.md) | [docs/erasure-guarantees.md](docs/erasure-guarantees.md) | [docs/formal-verification.md](docs/formal-verification.md) | [docs/benchmark-methodology.md](docs/benchmark-methodology.md) | [docs/disaster-recovery.md](docs/disaster-recovery.md) | [docs/operations-runbook.md](docs/operations-runbook.md)
 - **Governance & Release Records:** [SECURITY.md](SECURITY.md) | [CHANGELOG.md](CHANGELOG.md) | [docs/verification-package.md](docs/verification-package.md) | [docs/security-review.md](docs/security-review.md) | [docs/production-deployment.md](docs/production-deployment.md) | [docs/installation.md](docs/installation.md) | [docs/case-study.md](docs/case-study.md) | [docs/research-paper.md](docs/research-paper.md)

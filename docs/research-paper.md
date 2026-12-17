@@ -19,22 +19,22 @@ SentinelCore pairs a cryptographic data-retention & tamper-evident audit engine 
    - All published numbers across `README.md`, `docs/threat-model.md`, `docs/research-paper.md`, and `docs/benchmark-report.md` are generated automatically from `benchmarks/latest_results.json` and guarded in CI by `benchmarks/test_doc_consistency.py`.
 
 <!-- BEGIN_CANONICAL_METRICS:RESEARCH_PAPER -->
-## 3. Observed Canonical Results (`Android` / `aarch64` / `clang version 21.1.8`, Clean Commit `af04dc8`, `ci_run_id=None`)
-Derived verbatim from [benchmarks/latest_results.json](../benchmarks/latest_results.json) (`source_tree_sha256=a40ec0a7057a8e87d36d58b53e9f221d9a3a592a10d9c9a391260260f5976bad`). Local commits capture the host snapshot (`Android/aarch64`); GitHub Actions regenerates live `Linux/x86_64` + `Z3` + `radare2` numbers on GitHub Pages. Sub-percent negative `balanced` timing deltas reflect run-to-run measurement noise within stdev, not execution speedups.
+## 3. Observed Canonical Results (`Android` / `aarch64` / `clang version 21.1.8`, Clean Commit `224f479`, `ci_run_id=None`)
+Derived verbatim from [benchmarks/latest_results.json](../benchmarks/latest_results.json) (`source_tree_sha256=df2fe8c35396217655ccb52a4d7b76b5396f8f9f10a82ac4d734d4780359069a`). Local commits capture the host snapshot (`Android/aarch64`); GitHub Actions regenerates live `Linux/x86_64` + `Z3` + `radare2` numbers on GitHub Pages. Sub-percent negative `balanced` timing deltas reflect run-to-run measurement noise within stdev, not execution speedups.
 
 - **Fuzz & Formal IR Translation Validation:** `100 / 100` differential fuzz pairs, `nsw`/`nuw`/multi-edge PHI/loop IR tests (`test_llvm_ir_semantics.py`), and fail-closed Alive2-style Z3 IR refinement + path-coverage validation (`test_llvm_formal_translation.py`, strictly distinguishing `sat`/`unsat`/`unknown` across the restricted loop-free integer IR subset) preserved exact semantics.
 - **Workloads `full` vs `balanced` (`-O2`, `internal_clock_monotonic`):**
-  - `matrix_convolve.c` (`21.125ms` base, `N=7`): `+127.38%` (`full`) → **`-2.80%`** (`balanced`, `45` hot ops skipped)
-  - `sha256_merkle_batch.c` (`22.162ms` base, `N=7`): `+158.56%` (`full`) → **`+1.31%`** (`balanced`, `48` hot ops skipped)
-  - `spn_stream_cipher.c` (`17.231ms` base, `N=7`): `+18.64%` (`full`) → **`+0.67%`** (`balanced`, `40` hot ops skipped)
-  - `xorshift_cipher.c` (`N=15`/`N=9`): `+188.38%` (`full`) → **`+33.68%`** (`balanced`, `13` hot ops skipped)
+  - `matrix_convolve.c` (`21.268ms` base, `N=30`): `+128.07%` (`full`) → **`-0.82%`** (`balanced`, `95% CI [21.574, 22.265]ms`, `45` hot ops skipped)
+  - `sha256_merkle_batch.c` (`22.462ms` base, `N=30`): `+129.13%` (`full`) → **`+0.11%`** (`balanced`, `95% CI [22.297, 22.511]ms`, `48` hot ops skipped)
+  - `spn_stream_cipher.c` (`13.95ms` base, `N=30`): `+19.34%` (`full`) → **`+2.33%`** (`balanced`, `95% CI [14.102, 14.557]ms`, `40` hot ops skipped)
+  - `xorshift_cipher.c` (`N=15`/`N=9`): `+192.68%` (`full`) → **`+34.43%`** (`balanced`, `13` hot ops skipped)
 - **40-Kernel Stripped-ELF, Constant Blinding & CFG Validation:**
   - Behaviour preservation: `40 / 40` (`100%`)
-  - Stripped ELF (`-s`) machine instructions / bool-arith expansion: `+95.83%` / `+341.21%`
+  - Stripped ELF (`-s`) machine instructions / bool-arith expansion: `+95.85%` / `+341.11%`
   - Stripped object native basic-block expansion / McCabe delta: **`+86.67%`** / `+0.05`
   - CFG Ground-Truth Validation vs `LLVM opt -passes=dot-cfg`: `+129.26%` IR BB expansion, `1.95` BB MAE, **Pearson `r=0.968`** across 80 graphs
   - 40-kernel constant exposure (`25` kernels with hex literals): **`0/50` (`0.0%`)** recovered statically (though symbolically recoverable from live shares in Z3)
-  - `opt -O3` expression recovery / CFG simplification / survival ratio: `23.4%` / `0.0%` / `84.0%`
+  - `opt -O3` expression recovery / CFG simplification / survival ratio: `23.2%` / `0.0%` / `84.1%`
   - Structural SSA MBA pattern-oracle hits (Pre-`O3` → Post-`O3` residual): `422` → `137`
   - Structural IR classifiers: `NearestCentroid` `67.5% → 60.0%`, `kNN-3` `67.5% → 35.0%` (`40.0%` post-`O3`), `GaussianNB` `60.0% → 47.5%` (`47.5%` post-`O3`).
 <!-- END_CANONICAL_METRICS:RESEARCH_PAPER -->

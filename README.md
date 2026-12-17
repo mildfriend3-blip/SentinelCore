@@ -9,11 +9,11 @@
 3. **SentinelCore Control Center (`backend/` + `dashboard/`)** — REST API (`v1.5.1`) with static Bearer tokens, **short-lived expiring tokens (`ttl_seconds`)**, **strict stateless OIDC/JWT verification (`RS256`, raw 64-byte `R||S` `ES256`, & `HS256` with mandatory `issuer`/`audience`/JWK `kid`+`alg` checks and explicit role/org claim mapping)**, immediate user/`jti` revocation (`/api/users/revoke`), RBAC, adversarial-tested `org_id` isolation (`test_api.py`), `413` body limits, TLS reverse-proxy hardening ([docs/production-deployment.md](docs/production-deployment.md)), and a live GitHub Pages console fed from CI-attested artifacts.
 
 <!-- BEGIN_CANONICAL_METRICS:README -->
-> **Canonical Snapshot Metrics (`Android` / `aarch64`, commit `224f479`, `ci_run_id=None`, clean core `True`):**
+> **Canonical Snapshot Metrics (`Android` / `aarch64`, commit `04b1730`, `ci_run_id=None`, clean core `True`):**
 > *(Note: committed JSON reflects local `Android/aarch64` reproduction; GitHub Actions regenerates & Sigstore-attests live `Linux/x86_64` + `Z3`/`radare2` reports on GitHub Pages. Sub-percent negative balanced deltas reflect timing noise, not speedups.)*
-> - **SHA-256 Merkle Batch (`-O2`):** `+129.13%` (`full`) → **`+0.11%`** (`balanced` loop-aware)
+> - **SHA-256 Merkle Batch (`-O2`):** `+130.48%` (`full`) → **`+0.33%`** (`balanced` loop-aware)
 > - **40-Kernel Native CFG & Constant Blinding:** `+86.67%` stripped BB expansion (`r=0.968` vs LLVM `dot-cfg`) | `0/50` (`0.0`) stripped constant exposure
-> - **Structural IR (`opt -O3`) & MBA Pattern Oracle:** `+95.85%` stripped insns | `422 → 137` pattern hits post-`O3`
+> - **Structural IR (`opt -O3`) & MBA Pattern Oracle:** `+95.87%` stripped insns | `422 → 137` pattern hits post-`O3`
 <!-- END_CANONICAL_METRICS:README -->
 
 ## Quickstart & Independent Provenance Verification

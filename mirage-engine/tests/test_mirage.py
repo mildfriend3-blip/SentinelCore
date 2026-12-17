@@ -682,6 +682,398 @@ int main(void) {
                 subprocess.run([str(c_bal)], capture_output=True, text=True, check=True).stdout.strip(),
             )
 
+    def test_indirect_call_rejects_integer_extension_abi_mismatch(self) -> None:
+        # Signed and unsigned 8-bit parameters share LLVM i8 types but differ in ABI extension (signext vs zeroext).
+        c_src = r"""
+#include <stdint.h>
+#include <stdio.h>
+typedef uint32_t (*signed_cb_t)(int8_t, uint32_t);
+__attribute__((noinline))
+static uint32_t hot_signed_handler(int8_t value, uint32_t state) {
+    return ((uint32_t)(uint8_t)value ^ state) + 0x13579BDFu;
+}
+__attribute__((noinline))
+static uint32_t cold_unsigned_handler(uint8_t value, uint32_t state) {
+    return ((uint32_t)value + state) ^ 0x2468ACE1u;
+}
+int main(void) {
+    volatile signed_cb_t hot_fp = hot_signed_handler;
+    volatile signed_cb_t mismatched_fp = (signed_cb_t)cold_unsigned_handler;
+    uint32_t state = 0x12345678u;
+    for (uint32_t i = 0; i < 100000u; ++i) state = hot_fp((int8_t)i, state);
+    printf("abi=%08x:%d\n", state, mismatched_fp != NULL);
+    return 0;
+}
+"""
+        plugin = MIRAGE_DIR / "libMirageCC.so"
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            src = td_path / "abi_mismatch.c"
+            src.write_text(c_src, encoding="utf-8")
+            baseline = td_path / "abi_base"
+            transformed = td_path / "abi_transformed"
+            llvm_ir = td_path / "abi_transformed.ll"
+            subprocess.run(["clang", "-O2", str(src), "-o", str(baseline)], check=True)
+            env = dict(os.environ)
+            env["MIRAGE_PROFILE"] = "balanced"
+            subprocess.run(
+                ["clang", "-O2", f"-fpass-plugin={plugin}", str(src), "-S", "-emit-llvm", "-o", str(llvm_ir)],
+                env=env,
+                check=True,
+            )
+            subprocess.run(["opt", "-passes=verify", str(llvm_ir), "-disable-output"], check=True)
+            subprocess.run(
+                ["clang", "-O2", f"-fpass-plugin={plugin}", str(src), "-o", str(transformed)],
+                env=env,
+                check=True,
+            )
+            out_base = subprocess.run([str(baseline)], capture_output=True, text=True, check=True).stdout.strip()
+            out_transformed = subprocess.run([str(transformed)], capture_output=True, text=True, check=True).stdout.strip()
+            self.assertEqual(out_base, out_transformed)
+            ir = llvm_ir.read_text(encoding="utf-8")
+            cold = re.search(r"^define [^{\n]*@cold_unsigned_handler\(.*?^\}", ir, flags=re.MULTILINE | re.DOTALL)
+            self.assertIsNotNone(cold)
+            assert cold is not None
+            # Targets like x86_64 emit signext/zeroext i8 on C parameters; assert cold protection whenever emitted
+            if "zeroext i8" in cold.group(0):
+                self.assertIn("store volatile", cold.group(0), "ABI-incompatible cold target must remain protected")
+
+            # Also test explicit signext/zeroext i8 IR attributes architecture-independently via opt -passes=mirage-cc,verify
+            ll_ext = r"""
+@ext_tab = internal global [1 x ptr] [ptr @hot_i8_sext]
+define i32 @hot_i8_sext(i8 signext %v) noinline {
+entry:
+  %e = sext i8 %v to i32
+  %r = add i32 %e, 4660
+  ret i32 %r
+}
+define i32 @cold_i8_zext(i8 zeroext %v) noinline {
+entry:
+  %e = zext i8 %v to i32
+  %r = add i32 %e, 22136
+  ret i32 %r
+}
+define void @escape_ext(ptr %p) noinline {
+entry:
+  store ptr @cold_i8_zext, ptr %p
+  ret void
+}
+define i32 @driver(i32 %n, i8 %v) noinline {
+entry:
+  %s = alloca ptr
+  call void @escape_ext(ptr %s)
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %entry ], [ %inc, %loop ]
+  %acc = phi i32 [ 0, %entry ], [ %next, %loop ]
+  %fn = load ptr, ptr @ext_tab
+  %c = call i32 %fn(i8 signext %v)
+  %next = add i32 %acc, %c
+  %inc = add i32 %i, 1
+  %cmp = icmp slt i32 %inc, %n
+  br i1 %cmp, label %loop, label %done
+done:
+  ret i32 %next
+}
+"""
+            ext_in = td_path / "ext_abi.ll"
+            ext_out = td_path / "ext_abi_out.ll"
+            ext_in.write_text(ll_ext, encoding="utf-8")
+            subprocess.run(
+                ["opt", "-S", f"-load-pass-plugin={plugin}", "-passes=mirage-cc,verify", str(ext_in), "-o", str(ext_out)],
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            ext_txt = ext_out.read_text(encoding="utf-8")
+            m_hot = re.search(r"^define [^{\n]*@hot_i8_sext\(.*?^\}", ext_txt, flags=re.MULTILINE | re.DOTALL)
+            m_cold = re.search(r"^define [^{\n]*@cold_i8_zext\(.*?^\}", ext_txt, flags=re.MULTILINE | re.DOTALL)
+            self.assertIsNotNone(m_hot)
+            self.assertIsNotNone(m_cold)
+            assert m_hot is not None and m_cold is not None
+            self.assertNotIn("store volatile", m_hot.group(0))
+            self.assertIn("store volatile", m_cold.group(0))
+
+    def test_indirect_call_abi_payload_alignment_byref_preallocated_cc_and_multi_candidates(self) -> None:
+        ll_src = r"""
+%struct.Pair = type { i64, i64 }
+%struct.RefA = type { i64, i32, i32 }
+%struct.RefB = type { i64, i64, i64 }
+
+@compat_table = internal global [4 x ptr] [ptr @hot_bv_compat_a, ptr @hot_bv_compat_b, ptr @hot_byref_compat, ptr @hot_fastcc_compat]
+@other_table = internal global [2 x ptr] [ptr @hot_inalloca_compat, ptr @hot_prealloc_compat]
+
+declare token @llvm.call.preallocated.setup(i32)
+declare ptr @llvm.call.preallocated.arg(token, i32)
+
+define i64 @hot_bv_compat_a(ptr byval(%struct.Pair) align 8 %p) noinline {
+entry:
+  %v = load i64, ptr %p
+  %r = xor i64 %v, 4660
+  ret i64 %r
+}
+
+define i64 @hot_bv_compat_b(ptr byval(%struct.Pair) align 8 %p) noinline {
+entry:
+  %v = load i64, ptr %p
+  %r = add i64 %v, 22136
+  ret i64 %r
+}
+
+define i64 @cold_bv_align16(ptr byval(%struct.Pair) align 16 %p) noinline {
+entry:
+  %v = load i64, ptr %p
+  %r = xor i64 %v, 39612
+  ret i64 %r
+}
+
+define i64 @hot_byref_compat(ptr byref(%struct.RefA) align 8 %p) noinline {
+entry:
+  %v = load i64, ptr %p
+  %r = add i64 %v, 7777
+  ret i64 %r
+}
+
+define i64 @cold_byref_type_mismatch(ptr byref(%struct.RefB) align 8 %p) noinline {
+entry:
+  %v = load i64, ptr %p
+  %r = add i64 %v, 8888
+  ret i64 %r
+}
+
+define i64 @cold_byref_align_mismatch(ptr byref(%struct.RefA) align 16 %p) noinline {
+entry:
+  %v = load i64, ptr %p
+  %r = add i64 %v, 9999
+  ret i64 %r
+}
+
+define fastcc i32 @hot_fastcc_compat(i32 %x) noinline {
+entry:
+  %r = xor i32 %x, 13107
+  ret i32 %r
+}
+
+define coldcc i32 @cold_cc_mismatch(i32 %x) noinline {
+entry:
+  %r = xor i32 %x, 26214
+  ret i32 %r
+}
+
+define i32 @hot_inalloca_compat(ptr inalloca(%struct.Pair) %p) noinline {
+entry:
+  %v = load i32, ptr %p
+  %r = add i32 %v, 31337
+  ret i32 %r
+}
+
+define i32 @cold_inalloca_payload_mismatch(ptr inalloca(%struct.RefB) %p) noinline {
+entry:
+  %v = load i32, ptr %p
+  %r = add i32 %v, 41441
+  ret i32 %r
+}
+
+define i32 @hot_prealloc_compat(ptr preallocated(%struct.Pair) %p) noinline {
+entry:
+  %v = load i32, ptr %p
+  %r = add i32 %v, 51551
+  ret i32 %r
+}
+
+define i32 @cold_prealloc_payload_mismatch(ptr preallocated(%struct.RefB) %p) noinline {
+entry:
+  %v = load i32, ptr %p
+  %r = add i32 %v, 61661
+  ret i32 %r
+}
+
+define void @escape_all(ptr %sink) noinline {
+entry:
+  store ptr @cold_bv_align16, ptr %sink
+  %s1 = getelementptr ptr, ptr %sink, i64 1
+  store ptr @cold_byref_type_mismatch, ptr %s1
+  %s2 = getelementptr ptr, ptr %sink, i64 2
+  store ptr @cold_byref_align_mismatch, ptr %s2
+  %s3 = getelementptr ptr, ptr %sink, i64 3
+  store ptr @cold_cc_mismatch, ptr %s3
+  %s4 = getelementptr ptr, ptr %sink, i64 4
+  store ptr @cold_inalloca_payload_mismatch, ptr %s4
+  %s5 = getelementptr ptr, ptr %sink, i64 5
+  store ptr @cold_prealloc_payload_mismatch, ptr %s5
+  ret void
+}
+
+define i64 @driver(i32 %n, i64 %sel) noinline {
+entry:
+  %pair = alloca %struct.Pair, align 8
+  %refa = alloca %struct.RefA, align 8
+  %sink = alloca [6 x ptr]
+  call void @escape_all(ptr %sink)
+  br label %loop
+
+loop:
+  %i = phi i32 [ 0, %entry ], [ %inc, %loop ]
+  %acc = phi i64 [ 0, %entry ], [ %next, %loop ]
+  %idx = and i64 %sel, 1
+  %fp_slot = getelementptr ptr, ptr @compat_table, i64 %idx
+  %fbv = load ptr, ptr %fp_slot
+  %v0 = call i64 %fbv(ptr byval(%struct.Pair) align 8 %pair)
+  %p2 = getelementptr ptr, ptr @compat_table, i64 2
+  %fref = load ptr, ptr %p2
+  %v1 = call i64 %fref(ptr byref(%struct.RefA) align 8 %refa)
+  %p3 = getelementptr ptr, ptr @compat_table, i64 3
+  %fcc = load ptr, ptr %p3
+  %v2 = call fastcc i32 %fcc(i32 %i)
+  %o0 = load ptr, ptr @other_table
+  %ia = alloca inalloca %struct.Pair, align 8
+  %v3 = call i32 %o0(ptr inalloca(%struct.Pair) %ia)
+  %o1p = getelementptr ptr, ptr @other_table, i64 1
+  %o1 = load ptr, ptr %o1p
+  %cs = call token @llvm.call.preallocated.setup(i32 1)
+  %pa = call ptr @llvm.call.preallocated.arg(token %cs, i32 0) preallocated(%struct.Pair)
+  %v4 = call i32 %o1(ptr preallocated(%struct.Pair) %pa) [ "preallocated"(token %cs) ]
+  %s234 = add i32 %v2, %v3
+  %sall = add i32 %s234, %v4
+  %se = sext i32 %sall to i64
+  %t0 = add i64 %acc, %v0
+  %t1 = add i64 %t0, %v1
+  %next = add i64 %t1, %se
+  %inc = add i32 %i, 1
+  %cmp = icmp slt i32 %inc, %n
+  br i1 %cmp, label %loop, label %done
+
+done:
+  ret i64 %next
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            ll_in = tmp_dir / "payload_abi.ll"
+            ll_out = tmp_dir / "payload_abi_out.ll"
+            ll_in.write_text(ll_src, encoding="utf-8")
+            env = dict(os.environ, MIRAGE_PROFILE="balanced")
+            subprocess.run(
+                [
+                    "opt",
+                    "-S",
+                    f"-load-pass-plugin={MIRAGE_DIR / 'libMirageCC.so'}",
+                    "-passes=mirage-cc,verify",
+                    str(ll_in),
+                    "-o",
+                    str(ll_out),
+                ],
+                cwd=MIRAGE_DIR,
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            out_txt = ll_out.read_text(encoding="utf-8")
+            for hot_fn in (
+                "@hot_bv_compat_a",
+                "@hot_bv_compat_b",
+                "@hot_byref_compat",
+                "@hot_fastcc_compat",
+                "@hot_inalloca_compat",
+                "@hot_prealloc_compat",
+            ):
+                m = re.search(rf"^define [^{{\n]*{re.escape(hot_fn)}\(.*?^\}}", out_txt, flags=re.MULTILINE | re.DOTALL)
+                self.assertIsNotNone(m, msg=f"Missing {hot_fn}")
+                assert m is not None
+                self.assertNotIn("store volatile", m.group(0), msg=f"Compatible candidate {hot_fn} was not skipped")
+
+            for cold_fn in (
+                "@cold_bv_align16",
+                "@cold_byref_type_mismatch",
+                "@cold_byref_align_mismatch",
+                "@cold_cc_mismatch",
+                "@cold_inalloca_payload_mismatch",
+                "@cold_prealloc_payload_mismatch",
+            ):
+                m = re.search(rf"^define [^{{\n]*{re.escape(cold_fn)}\(.*?^\}}", out_txt, flags=re.MULTILINE | re.DOTALL)
+                self.assertIsNotNone(m, msg=f"Missing {cold_fn}")
+                assert m is not None
+                self.assertIn("store volatile", m.group(0), msg=f"ABI/payload-mismatched candidate {cold_fn} lost protection")
+
+    def test_paired_runs_handle_malformed_timings_failed_processes_and_inconsistency(self) -> None:
+        from run_benchmarks import classify_measurement_status
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            ok_bin = td_path / "ok.py"
+            malformed_bin = td_path / "malformed.py"
+            partial_state = td_path / "partial.txt"
+            partial_bin = td_path / "partial.py"
+            fail_bin = td_path / "fail.py"
+            inconsistent_state = td_path / "incons.txt"
+            inconsistent_bin = td_path / "incons.py"
+
+            ok_bin.write_text("#!/usr/bin/env python3\nprint('res=42 internal_ms=5.125')\n", encoding="utf-8")
+            malformed_bin.write_text("#!/usr/bin/env python3\nprint('res=42 internal_ms=not_a_number')\n", encoding="utf-8")
+            partial_bin.write_text(
+                f"""#!/usr/bin/env python3
+from pathlib import Path
+p = Path({str(partial_state)!r})
+n = int(p.read_text()) if p.exists() else 0
+p.write_text(str(n + 1))
+if n % 2 == 0:
+    print("res=42 internal_ms=5.100")
+else:
+    print("res=42")
+""",
+                encoding="utf-8",
+            )
+            fail_bin.write_text("#!/usr/bin/env python3\nimport sys\nprint('res=err internal_ms=2.0')\nsys.exit(3)\n", encoding="utf-8")
+            inconsistent_bin.write_text(
+                f"""#!/usr/bin/env python3
+from pathlib import Path
+p = Path({str(inconsistent_state)!r})
+n = int(p.read_text()) if p.exists() else 0
+p.write_text(str(n + 1))
+print(f"res={{99 if n == 3 else 42}} internal_ms=4.0")
+""",
+                encoding="utf-8",
+            )
+            for b in (ok_bin, malformed_bin, partial_bin, fail_bin, inconsistent_bin):
+                b.chmod(0o755)
+
+            # 1) Malformed internal_ms tokens cannot crash parser and safely fall back to paired wall stats
+            res_mal = _measure_paired_runs(ok_bin, malformed_bin, runs=4, warmup=1, seed=101, pinned_core=None)
+            self.assertTrue(res_mal["all_runs_succeeded"])
+            self.assertTrue(res_mal["malformed_timing_output"])
+            self.assertIsNone(res_mal["paired_int"])
+            self.assertEqual(res_mal["paired_wall"]["trials"], 4)
+
+            # 2) Partial internal_ms emission falls back cleanly without truncated paired internal arrays
+            res_part = _measure_paired_runs(ok_bin, partial_bin, runs=4, warmup=1, seed=102, pinned_core=None)
+            self.assertTrue(res_part["all_runs_succeeded"])
+            self.assertTrue(res_part["partial_internal_timing_detected"])
+            self.assertIsNone(res_part["paired_int"])
+
+            # 3) Failed benchmark processes (even consistently returning identical non-zero rc) cannot produce valid stats
+            res_fail = _measure_paired_runs(fail_bin, fail_bin, runs=4, warmup=1, seed=103, pinned_core=None)
+            self.assertFalse(res_fail["all_runs_succeeded"])
+            self.assertFalse(res_fail["statistics_valid"])
+            self.assertFalse(res_fail["paired_wall"]["valid"])
+            self.assertIsNotNone(res_fail["measurement_environment"]["before"])
+            self.assertIsNotNone(res_fail["measurement_environment"]["after"])
+            st_fail, _ = classify_measurement_status(
+                profile="balanced",
+                behaviour_preserved=res_fail["statistics_valid"],
+                all_trials_consistent=res_fail["mir_consistent"],
+                overhead_pct=0.0,
+                paired_stats=res_fail["paired_wall"],
+                has_internal_clock=False,
+            )
+            self.assertEqual(st_fail, "fail")
+
+            # 4) Inconsistent program output across trials invalidates statistics and status
+            res_inc = _measure_paired_runs(ok_bin, inconsistent_bin, runs=4, warmup=1, seed=104, pinned_core=None)
+            self.assertFalse(res_inc["mir_consistent"])
+            self.assertFalse(res_inc["statistics_valid"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

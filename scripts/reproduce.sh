@@ -16,11 +16,8 @@ python3 halflife-engine/tests/test_stress_concurrency.py
 python3 halflife-engine/tests/test_kms_and_worm.py
 python3 backend/test_api.py
 
-echo "[3/6] Running remote checkpoint disaster-recovery drill & supply-chain checks..."
+echo "[3/6] Running remote checkpoint disaster-recovery drill..."
 python3 scripts/backup_restore_drill.py
-python3 scripts/generate_sbom.py >/dev/null
-python3 scripts/test_supply_chain_gate.py
-python3 scripts/security_scan.py >/dev/null
 
 echo "[4/6] Running MirageCC LLVM IR semantics, formal translation validation, fuzzing & unit tests..."
 python3 mirage-engine/tests/test_llvm_ir_semantics.py
@@ -33,8 +30,11 @@ python3 benchmarks/run_suite.py > /dev/null
 python3 benchmarks/test_doc_consistency.py
 python3 benchmarks/check_regressions.py
 
-echo "[6/6] Verifying Ed25519 manifest & running end-to-end demo..."
+echo "[6/6] Verifying Ed25519 manifest, supply-chain SBOM/SAST gate & end-to-end demo..."
 python3 benchmarks/verify_artifact.py
+python3 scripts/generate_sbom.py >/dev/null
+python3 scripts/test_supply_chain_gate.py
+python3 scripts/security_scan.py >/dev/null
 python3 scripts/demo.py
 
 echo "SentinelCore v1.6.0 full reproduction & verification completed successfully."

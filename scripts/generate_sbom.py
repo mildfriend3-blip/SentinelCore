@@ -26,7 +26,7 @@ def _dir_sha256(target: Path) -> str:
         (
             p
             for p in target.rglob("*")
-            if p.is_file() and "__pycache__" not in p.parts and p.suffix not in (".pyc", ".o", ".db")
+            if p.is_file() and "__pycache__" not in p.parts and p.suffix not in (".pyc", ".o", ".so", ".db")
         ),
         key=lambda p: str(p.relative_to(ROOT)),
     )

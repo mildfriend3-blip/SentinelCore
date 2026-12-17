@@ -12,6 +12,10 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+
+class SolverTimeoutError(RuntimeError):
+    """Raised when an SMT solver query returns unknown instead of sat/unsat."""
+
 FN_HEADER_RE = re.compile(r"^define\b[^@]*(@[A-Za-z0-9_.$]+)\((.*)$")
 BINOP_RE = re.compile(
     r"^(%[A-Za-z0-9_.]+)\s*=\s*(add|sub|mul|xor|and|or|shl|lshr|ashr|urem|udiv)\s+(.+?)\s+i(\d+)\s+([^,\s]+),\s*([^\s,]+)"
@@ -363,7 +367,12 @@ def lift_function_to_z3(
     def _is_feasible(cond: Any) -> bool:
         s = _make_solver(z3_mod, 1000)
         s.add(cond)
-        return s.check() == z3_mod.sat
+        res = s.check()
+        if res == z3_mod.sat:
+            return True
+        if res == z3_mod.unsat:
+            return False
+        raise SolverTimeoutError(f"Branch feasibility returned {res}")
 
     def _exec_block(
         lbl: str,
@@ -650,8 +659,19 @@ def _check_paths(base_paths: list[PathOutcome], mir_paths: list[PathOutcome], z3
             joint_path = z3_mod.And(bp.path_cond, mp.path_cond)
             s_reach = _make_solver(z3_mod, 800)
             s_reach.add(joint_path)
-            if s_reach.check() != z3_mod.sat:
+            reach_res = s_reach.check()
+            if reach_res == z3_mod.unsat:
                 continue
+            if reach_res != z3_mod.sat:
+                return {
+                    "status": "solver_timeout",
+                    "proven": False,
+                    "path_coverage_verified": True,
+                    "pairs_checked": pairs_checked,
+                    "base_paths": len(base_paths),
+                    "mir_paths": len(mir_paths),
+                    "counterexample": str(reach_res),
+                }
             pairs_checked += 1
             obligation = z3_mod.Implies(
                 z3_mod.And(joint_path, bp.defined_cond),
@@ -686,19 +706,29 @@ def _check_paths(base_paths: list[PathOutcome], mir_paths: list[PathOutcome], z3
 
 def verify_function_translation(base_fn_ir: str, mir_fn_ir: str, z3_mod: Any) -> dict[str, Any]:
     """Formally check Alive2-style IR refinement between baseline and MirageCC LLVM IR."""
-    lifted_base = lift_function_to_z3(base_fn_ir, z3_mod)
+    try:
+        lifted_base = lift_function_to_z3(base_fn_ir, z3_mod)
+    except SolverTimeoutError as exc:
+        return {"status": "solver_timeout", "proven": False, "path_coverage_verified": False, "counterexample": str(exc)}
     if lifted_base is None:
         return {"status": "unsupported_ir", "proven": False, "reason": "Baseline IR outside loop-free integer fragment"}
     shared_args, base_paths = lifted_base
 
-    lifted_mir = lift_function_to_z3(mir_fn_ir, z3_mod, shared_args=shared_args, fold_verified_mba=False)
-    if lifted_mir is None:
-        return {"status": "unsupported_ir", "proven": False, "reason": "Mirage IR outside loop-free integer fragment"}
-    _, mir_paths = lifted_mir
+    try:
+        lifted_mir = lift_function_to_z3(mir_fn_ir, z3_mod, shared_args=shared_args, fold_verified_mba=False)
+        direct = (
+            {"status": "unsupported_ir", "proven": False, "reason": "Mirage IR outside loop-free integer fragment"}
+            if lifted_mir is None
+            else _check_paths(base_paths, lifted_mir[1], z3_mod, timeout_ms=750)
+        )
+    except SolverTimeoutError as exc:
+        direct = {"status": "solver_timeout", "proven": False, "path_coverage_verified": False, "counterexample": str(exc)}
 
-    direct = _check_paths(base_paths, mir_paths, z3_mod, timeout_ms=750)
     if direct["status"] == "solver_timeout":
-        lifted_mir_norm = lift_function_to_z3(mir_fn_ir, z3_mod, shared_args=shared_args, fold_verified_mba=True)
+        try:
+            lifted_mir_norm = lift_function_to_z3(mir_fn_ir, z3_mod, shared_args=shared_args, fold_verified_mba=True)
+        except SolverTimeoutError as exc:
+            return {"status": "solver_timeout", "proven": False, "path_coverage_verified": False, "counterexample": str(exc)}
         if lifted_mir_norm is not None:
             lemma_res = _check_paths(base_paths, lifted_mir_norm[1], z3_mod, timeout_ms=1500)
             if lemma_res["proven"]:

@@ -233,6 +233,73 @@ class TestKmsAndWormCompliance(unittest.TestCase):
                 s3_srv.server_close()
                 s3_store.close()
 
+    def test_live_external_vault_and_s3_object_lock_services(self) -> None:
+        vault_addr = os.environ.get("SENTINELCORE_LIVE_VAULT_ADDR")
+        vault_token = os.environ.get("SENTINELCORE_LIVE_VAULT_TOKEN")
+        vault_ca = os.environ.get("SENTINELCORE_LIVE_VAULT_CA")
+        s3_endpoint = os.environ.get("SENTINELCORE_LIVE_S3_ENDPOINT")
+        s3_bucket = os.environ.get("SENTINELCORE_LIVE_S3_BUCKET")
+        s3_ak = os.environ.get("SENTINELCORE_LIVE_S3_ACCESS_KEY", "test")
+        s3_sk = os.environ.get("SENTINELCORE_LIVE_S3_SECRET_KEY", "test")
+        s3_ca = os.environ.get("SENTINELCORE_LIVE_S3_CA")
+
+        if not (vault_addr and vault_token and s3_endpoint and s3_bucket):
+            self.skipTest("External live Vault + S3 Object Lock environment variables not set on this host")
+
+        import boto3  # type: ignore
+        from botocore.exceptions import ClientError  # type: ignore
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            vault_kms = VaultTransitKeyProvider(
+                vault_addr=vault_addr,
+                vault_token=vault_token,
+                key_name=os.environ.get("SENTINELCORE_LIVE_VAULT_KEY", "halflifefs-kek"),
+                ca_file=vault_ca,
+                require_tls=True,
+            )
+            s3_sink = S3ObjectLockCheckpointSink(
+                endpoint_url=s3_endpoint,
+                bucket=s3_bucket,
+                access_key=s3_ak,
+                secret_key=s3_sk,
+                lock_mode="COMPLIANCE",
+                retention_days=30,
+                ca_file=s3_ca,
+                require_tls=s3_endpoint.startswith("https://"),
+            )
+            eng = HalfLifeEngine(root / "live_cloud", checkpoint_sink=s3_sink, key_provider=vault_kms)
+            self.assertEqual(eng.key_management_status()["provider_type"], "vault-transit-kms")
+            self.assertEqual(eng._kek, b"")
+
+            rec = eng.create_record("live-vault-s3", b"real-vault-and-s3-object-lock", actor="ci")
+            self.assertEqual(eng.read_record(rec["record_id"], actor="ci"), b"real-vault-and-s3-object-lock")
+            erased = eng.destroy_record_key(rec["record_id"], reason="ttl", actor="ci")
+            self.assertTrue(erased["verified"])
+            self.assertTrue(eng.audit.verify_chain()["valid"])
+
+            checkpoints = s3_sink.fetch_all()
+            self.assertGreaterEqual(len(checkpoints), 2)
+            with self.assertRaises(CheckpointConflictError):
+                s3_sink.append({**checkpoints[0], "entry_hash": "e" * 64})
+            eng.close()
+
+            # Cross-verify WORM retention & DELETE rejection with official AWS boto3 SDK
+            s3_client = boto3.client(
+                "s3",
+                endpoint_url=s3_endpoint,
+                aws_access_key_id=s3_ak,
+                aws_secret_access_key=s3_sk,
+                region_name="us-east-1",
+                verify=s3_ca if s3_ca else True,
+            )
+            obj_key = f"{s3_sink.prefix}seq_{int(checkpoints[0]['seq']):012d}.json"
+            retention = s3_client.get_object_retention(Bucket=s3_bucket, Key=obj_key)["Retention"]
+            self.assertEqual(retention["Mode"], "COMPLIANCE")
+            with self.assertRaises(ClientError) as ctx:
+                s3_client.delete_object(Bucket=s3_bucket, Key=obj_key)
+            self.assertEqual(ctx.exception.response["ResponseMetadata"]["HTTPStatusCode"], 403)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -28,27 +28,69 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install Python, LLVM toolchain, Z3 & Radare2
+      - name: Install Python, LLVM toolchain, Z3, Radare2, Vault & Moto S3
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang llvm-dev
-          pip install cryptography z3-solver
+          sudo apt-get install -y clang llvm-dev unzip
+          pip install cryptography z3-solver "moto[server]" boto3
           curl -fsSL https://github.com/radareorg/radare2/releases/download/6.2.6/radare2_6.2.6_amd64.deb -o /tmp/radare2.deb
           sudo dpkg -i /tmp/radare2.deb || sudo apt-get install -f -y
           r2 -version
+          curl -fsSL https://releases.hashicorp.com/vault/1.18.3/vault_1.18.3_linux_amd64.zip -o /tmp/vault.zip
+          sudo unzip -o /tmp/vault.zip -d /usr/local/bin
+          vault --version
 
       - name: Verify committed docs match committed canonical benchmarks
         run: python3 benchmarks/test_doc_consistency.py
 
-      - name: Run HalfLifeFS unit, crash, resilience, stress, KMS/WORM, backup drill & API tests
+      - name: Run HalfLifeFS unit, crash, resilience, stress, KMS/WORM, Vault TLS, S3 Object Lock, backup drill & API tests
         run: |
           python3 halflife-engine/tests/test_halflife.py
           python3 halflife-engine/tests/test_crash_subprocess.py
           python3 halflife-engine/tests/test_remote_resilience.py
           python3 halflife-engine/tests/test_stress_concurrency.py
-          python3 halflife-engine/tests/test_kms_and_worm.py
           python3 backend/test_api.py
           python3 scripts/backup_restore_drill.py
+
+          # Boot real upstream HashiCorp Vault (TLS Transit) + standalone HTTPS S3 Object Lock (moto_server + boto3)
+          mkdir -p /tmp/vault-certs /tmp/s3-certs
+          vault server -dev -dev-tls -dev-tls-cert-dir=/tmp/vault-certs -dev-root-token-id=ci-vault-root -dev-listen-address=127.0.0.1:18200 >/tmp/vault.log 2>&1 &
+          VAULT_PID=$!
+          python3 -c "import sys; sys.path.insert(0, 'halflife-engine'); from pathlib import Path; from core.tls_transport import generate_ephemeral_loopback_cert; generate_ephemeral_loopback_cert(Path('/tmp/s3-certs'), prefix='s3')"
+          moto_server -H 127.0.0.1 -p 19000 -c /tmp/s3-certs/s3_cert.pem -k /tmp/s3-certs/s3_key.pem >/tmp/moto.log 2>&1 &
+          MOTO_PID=$!
+          trap "kill $VAULT_PID $MOTO_PID || true" EXIT
+
+          export VAULT_ADDR="https://127.0.0.1:18200"
+          export VAULT_CACERT="/tmp/vault-certs/vault-ca.pem"
+          export VAULT_TOKEN="ci-vault-root"
+          for i in $(seq 1 30); do curl -fsSL --cacert "$VAULT_CACERT" "$VAULT_ADDR/v1/sys/health" >/dev/null 2>&1 && break; sleep 0.5; done
+          vault secrets enable transit
+          vault write -f transit/keys/halflifefs-kek derived=true
+
+          python3 -c "
+          import time, boto3
+          for _ in range(30):
+              try:
+                  s3 = boto3.client('s3', endpoint_url='https://127.0.0.1:19000', aws_access_key_id='test', aws_secret_access_key='test', region_name='us-east-1', verify='/tmp/s3-certs/s3_cert.pem')
+                  s3.create_bucket(Bucket='sentinel-ci-worm', ObjectLockEnabledForBucket=True)
+                  break
+              except Exception:
+                  time.sleep(0.5)
+          "
+
+          SENTINELCORE_LIVE_VAULT_ADDR="https://127.0.0.1:18200" \
+          SENTINELCORE_LIVE_VAULT_TOKEN="ci-vault-root" \
+          SENTINELCORE_LIVE_VAULT_CA="/tmp/vault-certs/vault-ca.pem" \
+          SENTINELCORE_LIVE_S3_ENDPOINT="https://127.0.0.1:19000" \
+          SENTINELCORE_LIVE_S3_BUCKET="sentinel-ci-worm" \
+          SENTINELCORE_LIVE_S3_ACCESS_KEY="test" \
+          SENTINELCORE_LIVE_S3_SECRET_KEY="test" \
+          SENTINELCORE_LIVE_S3_CA="/tmp/s3-certs/s3_cert.pem" \
+          python3 halflife-engine/tests/test_kms_and_worm.py
+
+          kill $VAULT_PID $MOTO_PID || true
+          trap - EXIT
 
       - name: Build MirageCC LLVM pass plugin
         run: |

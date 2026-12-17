@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Independent external verifier for SentinelCore v1.3 releases & CI provenance attestations.
+# Independent external verifier for SentinelCore v1.4 releases & CI provenance attestations.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

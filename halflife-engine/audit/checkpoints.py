@@ -198,7 +198,10 @@ def _sigv4_sign_headers(
 
     qs_pairs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
     qs_pairs.sort()
-    canonical_qs = urllib.parse.urlencode(qs_pairs, quote_via=urllib.parse.quote)
+    canonical_qs = "&".join(
+        f"{urllib.parse.quote(k, safe='~')}={urllib.parse.quote(v, safe='~')}"
+        for k, v in qs_pairs
+    )
     canonical_uri = urllib.parse.quote(parsed.path or "/", safe="/~")
 
     canonical_request = "\n".join(
@@ -286,7 +289,7 @@ class S3ObjectLockCheckpointSink(CheckpointSink):
 
     def exists(self) -> bool:
         try:
-            self._request("GET", f"/{self.bucket}?list-type=2&prefix={urllib.parse.quote(self.prefix)}", {})
+            self._request("GET", f"/{self.bucket}?list-type=2&prefix={urllib.parse.quote(self.prefix, safe='~')}", {})
             return True
         except (urllib.error.HTTPError, urllib.error.URLError):
             return False
@@ -331,7 +334,7 @@ class S3ObjectLockCheckpointSink(CheckpointSink):
     def fetch_all(self) -> list[dict[str, Any]]:
         xml_bytes = self._request(
             "GET",
-            f"/{self.bucket}?list-type=2&prefix={urllib.parse.quote(self.prefix)}",
+            f"/{self.bucket}?list-type=2&prefix={urllib.parse.quote(self.prefix, safe='~')}",
             {},
         )
         root = ET.fromstring(xml_bytes.decode("utf-8"))

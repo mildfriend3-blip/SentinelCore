@@ -235,6 +235,7 @@ class TestLLVMFormalTranslation(unittest.TestCase):
             vectors = [
                 [0, 0, 0],
                 [1, 2, 3],
+                [2, 0, 1],
                 [-1, 1, 0x7FFFFFFF],
                 [0x40000000, 0x40000000, 1],
                 [0x80000000, 1, 2],
@@ -381,6 +382,202 @@ arm1_unreachable:
                 self.assertIsNotNone(mf, msg=f"Missing Mirage @kernel in {fname}")
                 mode, res = self._run_equivalence_check(bf, mf)
                 self.assertTrue(res["proven"], msg=f"Formal equivalence ({mode}) failed on {fname}: {res}")
+
+    def test_solver_unknown_timeout_never_passes_refinement(self) -> None:
+        base_fn = """
+define i32 @two_arm(i32 %sel, i32 %x) {
+entry:
+  %c = icmp eq i32 %sel, 0
+  br i1 %c, label %arm0, label %arm1
+arm0:
+  %r0 = add i32 %x, 1
+  ret i32 %r0
+arm1:
+  %r1 = add i32 %x, 2
+  ret i32 %r1
+}
+"""
+        mir_fn = base_fn
+
+        try:
+            import z3  # type: ignore
+
+            real_mod = z3
+        except ImportError:
+            real_mod = _make_concrete_z3_shim([0, 5])
+
+        class _TimeoutOnNthCheckMod:
+            def __init__(self, inner: Any, unknown_call_idx: int) -> None:
+                self._inner = inner
+                self._unknown_call_idx = unknown_call_idx
+                self._calls = 0
+
+            def __getattr__(self, name: str) -> Any:
+                return getattr(self._inner, name)
+
+            def Solver(self) -> Any:  # noqa: N802
+                parent = self
+                inner_solver = parent._inner.Solver()
+
+                class _WrapSolver:
+                    def add(self, *args: Any) -> None:
+                        inner_solver.add(*args)
+
+                    def set(self, *args: Any) -> None:
+                        if hasattr(inner_solver, "set"):
+                            inner_solver.set(*args)
+
+                    def model(self) -> Any:
+                        return inner_solver.model()
+
+                    def check(self) -> Any:
+                        parent._calls += 1
+                        if parent._calls >= parent._unknown_call_idx:
+                            return "unknown"
+                        return inner_solver.check()
+
+                return _WrapSolver()
+
+        # Verify exhaustively that injecting "unknown" on ANY Solver.check() call yields solver_timeout
+        class _CountingWrap:
+            def __init__(self, inner: Any) -> None:
+                self._inner = inner
+                self.total = 0
+
+            def __getattr__(self, name: str) -> Any:
+                return getattr(self._inner, name)
+
+            def Solver(self) -> Any:  # noqa: N802
+                parent = self
+                inner_solver = parent._inner.Solver()
+
+                class _S:
+                    def add(self, *args: Any) -> None:
+                        inner_solver.add(*args)
+
+                    def set(self, *args: Any) -> None:
+                        if hasattr(inner_solver, "set"):
+                            inner_solver.set(*args)
+
+                    def model(self) -> Any:
+                        return inner_solver.model()
+
+                    def check(self) -> Any:
+                        parent.total += 1
+                        return inner_solver.check()
+
+                return _S()
+
+        counter = _CountingWrap(real_mod)
+        base_res = verify_function_translation(base_fn, mir_fn, counter)
+        self.assertTrue(base_res["proven"])
+        self.assertGreaterEqual(counter.total, 6)
+
+        for call_idx in range(1, counter.total + 1):
+            res_u = verify_function_translation(base_fn, mir_fn, _TimeoutOnNthCheckMod(real_mod, call_idx))
+            self.assertFalse(res_u["proven"], msg=f"unknown at solver check #{call_idx} passed refinement: {res_u}")
+            self.assertEqual(res_u["status"], "solver_timeout", msg=f"unexpected status at #{call_idx}: {res_u}")
+
+    def test_adversarial_poison_branch_and_unsupported_ir_cases(self) -> None:
+        # 1. lshr exact poison mismatch (base lacks exact, target asserts exact)
+        lshr_base = """
+define i32 @shift(i32 %x) {
+entry:
+  %r = lshr i32 %x, 1
+  ret i32 %r
+}
+"""
+        lshr_poison = """
+define i32 @shift(i32 %x) {
+entry:
+  %r = lshr exact i32 %x, 1
+  ret i32 %r
+}
+"""
+        _, r_poison = self._run_equivalence_check(lshr_base, lshr_poison)
+        self.assertFalse(r_poison["proven"])
+        self.assertEqual(r_poison["status"], "counterexample_found")
+
+        # 2. select/icmp off-by-one predicate mismatch (ult vs ule)
+        cmp_base = """
+define i32 @bound(i32 %x) {
+entry:
+  %c = icmp ult i32 %x, 2
+  %r = select i1 %c, i32 10, i32 20
+  ret i32 %r
+}
+"""
+        cmp_bug = cmp_base.replace("icmp ult", "icmp ule")
+        _, r_cmp = self._run_equivalence_check(cmp_base, cmp_bug)
+        self.assertFalse(r_cmp["proven"])
+        self.assertEqual(r_cmp["status"], "counterexample_found")
+
+        # 3. switch missing a case arm rejected by path coverage
+        sw_base = """
+define i32 @sw(i32 %x) {
+entry:
+  switch i32 %x, label %def [
+    i32 0, label %a0
+    i32 1, label %a1
+  ]
+a0:
+  ret i32 1
+a1:
+  ret i32 2
+def:
+  ret i32 3
+}
+"""
+        sw_drop = """
+define i32 @sw(i32 %x) {
+entry:
+  switch i32 %x, label %def [
+    i32 0, label %a0
+    i32 1, label %a1_dead
+  ]
+a0:
+  ret i32 1
+a1_dead:
+  unreachable
+def:
+  ret i32 3
+}
+"""
+        _, r_sw = self._run_equivalence_check(sw_base, sw_drop)
+        self.assertFalse(r_sw["proven"])
+        self.assertEqual(r_sw["status"], "uncovered_target_path")
+
+        # 4. Unsupported IR constructs (loop cycle, call instruction, non-integer param) -> unsupported_ir
+        loop_ir = """
+define i32 @loop_fn(i32 %n) {
+entry:
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %entry ], [ %next, %loop ]
+  %next = add i32 %i, 1
+  %c = icmp ult i32 %next, %n
+  br i1 %c, label %loop, label %exit
+exit:
+  ret i32 %next
+}
+"""
+        call_ir = """
+define i32 @call_fn(i32 %x) {
+entry:
+  %y = call i32 @ext(i32 %x)
+  ret i32 %y
+}
+"""
+        float_ir = """
+define i32 @fp_fn(double %x) {
+entry:
+  ret i32 0
+}
+"""
+        for unsup in (loop_ir, call_ir, float_ir):
+            _, r_u = self._run_equivalence_check(unsup, unsup)
+            self.assertFalse(r_u["proven"])
+            self.assertEqual(r_u["status"], "unsupported_ir")
 
 
 if __name__ == "__main__":

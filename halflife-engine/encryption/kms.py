@@ -270,7 +270,7 @@ class HttpKmsKeyProvider(_BaseRemoteKmsProvider):
 
 
 class VaultTransitKeyProvider(_BaseRemoteKmsProvider):
-    """HashiCorp Vault Transit secrets engine KeyProvider (encrypt/decrypt with AAD context)."""
+    """HashiCorp Vault Transit secrets engine KeyProvider (requires transit key with derived=true for AAD context)."""
 
     provider_name = "vault-transit-kms"
 

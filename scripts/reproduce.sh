@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Independent end-to-end reproduction script for SentinelCore v1.3.
+# Independent end-to-end reproduction script for SentinelCore v1.4.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -33,4 +33,4 @@ echo "[6/6] Verifying Ed25519 manifest & running end-to-end demo..."
 python3 benchmarks/verify_artifact.py
 python3 scripts/demo.py
 
-echo "SentinelCore v1.3 full reproduction & verification completed successfully."
+echo "SentinelCore v1.4 full reproduction & verification completed successfully."

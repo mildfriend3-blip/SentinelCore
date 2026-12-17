@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Independent end-to-end reproduction script for SentinelCore v1.6.0.
+# Independent end-to-end reproduction script for SentinelCore v2.0.0-rc.1.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -13,6 +13,7 @@ python3 halflife-engine/tests/test_halflife.py
 python3 halflife-engine/tests/test_crash_subprocess.py
 python3 halflife-engine/tests/test_remote_resilience.py
 python3 halflife-engine/tests/test_stress_concurrency.py
+python3 backend/test_jwks_ssrf.py
 python3 halflife-engine/tests/test_kms_and_worm.py
 python3 backend/test_api.py
 
@@ -37,4 +38,4 @@ python3 scripts/test_supply_chain_gate.py
 python3 scripts/security_scan.py >/dev/null
 python3 scripts/demo.py
 
-echo "SentinelCore v1.6.0 full reproduction & verification completed successfully."
+echo "SentinelCore v2.0.0-rc.1 full reproduction & verification completed successfully."

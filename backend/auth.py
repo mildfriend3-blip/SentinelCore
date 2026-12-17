@@ -16,7 +16,6 @@ import sqlite3
 import threading
 import time
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
@@ -122,11 +121,6 @@ MAX_JWKS_BYTES = 256 * 1024
 
 class SSRFBlockedError(ValueError):
     """Raised when an outbound URL violates SSRF egress policy."""
-
-
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
-        raise SSRFBlockedError(f"Outbound HTTP redirect blocked by SSRF policy ({code})")
 
 
 def _resolve_jwks_target(

@@ -9,11 +9,11 @@
 3. **SentinelCore Control Center (`backend/` + `dashboard/`)** — REST API (`v1.5.4`) with static Bearer tokens, **short-lived expiring tokens (`ttl_seconds`)**, **strict stateless OIDC/JWT verification (`RS256`, raw 64-byte `R||S` `ES256`, & `HS256` with mandatory `issuer`/`audience`/JWK `kid`+`alg`/`accepted_algs` policy, duplicate-`kid` & `>16KB` token rejection, live JWKS rollover, header-spoof immunity, and explicit role/org claim mapping)**, immediate user/`jti` revocation (`/api/users/revoke`), RBAC, adversarial-tested `org_id` isolation (`test_api.py`), `413` body limits, TLS reverse-proxy hardening ([docs/production-deployment.md](docs/production-deployment.md)), [docs/verification-package.md](docs/verification-package.md), and a live GitHub Pages console fed from CI-attested artifacts.
 
 <!-- BEGIN_CANONICAL_METRICS:README -->
-> **Canonical Snapshot Metrics (`Android` / `aarch64`, commit `4c6612a`, `ci_run_id=None`, clean core `True`):**
+> **Canonical Snapshot Metrics (`Android` / `aarch64`, commit `1716367`, `ci_run_id=None`, clean core `True`):**
 > *(Note: committed JSON reflects local `Android/aarch64` reproduction; GitHub Actions regenerates & Sigstore-attests live `Linux/x86_64` + `Z3`/`radare2` reports on GitHub Pages. Sub-percent negative balanced deltas reflect timing noise, not speedups.)*
-> - **SHA-256 Merkle Batch (`-O2`):** `+126.45%` (`full`) → **`-1.32%`** (`balanced` loop-aware)
+> - **SHA-256 Merkle Batch (`-O2`):** `+130.84%` (`full`) → **`+0.09%`** (`balanced` loop-aware)
 > - **40-Kernel Native CFG & Constant Blinding:** `+86.67%` stripped BB expansion (`r=0.968` vs LLVM `dot-cfg`) | `0/50` (`0.0`) stripped constant exposure
-> - **Structural IR (`opt -O3`) & MBA Pattern Oracle:** `+95.85%` stripped insns | `422 → 137` pattern hits post-`O3`
+> - **Structural IR (`opt -O3`) & MBA Pattern Oracle:** `+95.87%` stripped insns | `422 → 137` pattern hits post-`O3`
 <!-- END_CANONICAL_METRICS:README -->
 
 ## Quickstart & Independent Provenance Verification

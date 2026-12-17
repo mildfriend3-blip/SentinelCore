@@ -19,22 +19,22 @@ SentinelCore pairs a cryptographic data-retention & tamper-evident audit engine 
    - All published numbers across `README.md`, `docs/threat-model.md`, `docs/research-paper.md`, and `docs/benchmark-report.md` are generated automatically from `benchmarks/latest_results.json` and guarded in CI by `benchmarks/test_doc_consistency.py`.
 
 <!-- BEGIN_CANONICAL_METRICS:RESEARCH_PAPER -->
-## 3. Observed Canonical Results (`Android` / `aarch64` / `clang version 21.1.8`, Clean Commit `4c6612a`, `ci_run_id=None`)
-Derived verbatim from [benchmarks/latest_results.json](../benchmarks/latest_results.json) (`source_tree_sha256=07fc426134e382e4d50e52f86900ec5975a8829aa226e746cee11fe4f9f10b5b`). Local commits capture the host snapshot (`Android/aarch64`); GitHub Actions regenerates live `Linux/x86_64` + `Z3` + `radare2` numbers on GitHub Pages. Sub-percent negative `balanced` timing deltas reflect run-to-run measurement noise within stdev, not execution speedups.
+## 3. Observed Canonical Results (`Android` / `aarch64` / `clang version 21.1.8`, Clean Commit `1716367`, `ci_run_id=None`)
+Derived verbatim from [benchmarks/latest_results.json](../benchmarks/latest_results.json) (`source_tree_sha256=ed9e751a27447e6b4c5333902e57ee0f855060f2bc25fdc55b0b380ed0b61d71`). Local commits capture the host snapshot (`Android/aarch64`); GitHub Actions regenerates live `Linux/x86_64` + `Z3` + `radare2` numbers on GitHub Pages. Sub-percent negative `balanced` timing deltas reflect run-to-run measurement noise within stdev, not execution speedups.
 
 - **Fuzz & Formal IR Translation Validation:** `100 / 100` differential fuzz pairs, `nsw`/`nuw`/multi-edge PHI/loop IR tests (`test_llvm_ir_semantics.py`), and fail-closed Alive2-style Z3 IR refinement + path-coverage validation (`test_llvm_formal_translation.py`, strictly distinguishing `sat`/`unsat`/`unknown` across the restricted loop-free integer IR subset) preserved exact semantics.
 - **Workloads `full` vs `balanced` (`-O2`, `internal_clock_monotonic`):**
-  - `matrix_convolve.c` (`25.25ms` base, `N=30`): `+129.84%` (`full`) → **`+4.37%`** (`balanced`, `95% CI [24.653, 28.193]ms`, `39` hot ops skipped)
-  - `sha256_merkle_batch.c` (`24.355ms` base, `N=30`): `+126.45%` (`full`) → **`-1.32%`** (`balanced`, `95% CI [24.12, 24.838]ms`, `50` hot ops skipped)
-  - `spn_stream_cipher.c` (`14.873ms` base, `N=30`): `+21.97%` (`full`) → **`-0.81%`** (`balanced`, `95% CI [14.936, 15.916]ms`, `40` hot ops skipped)
-  - `xorshift_cipher.c` (`N=30` + 3 warmup): `+91.70%` (`full`) → **`+6.92%`** (`balanced`, `95% CI [10.351, 10.741]ms`, `13` hot ops skipped)
+  - `matrix_convolve.c` (`21.369ms` base, `N=30` paired): `+125.96%` (`full`) → **`-2.16%`** (`balanced`, paired 95% CI `[-2.06%, +0.33%]`, status `pass`, `39` hot ops skipped)
+  - `sha256_merkle_batch.c` (`23.187ms` base, `N=30` paired): `+130.84%` (`full`) → **`+0.09%`** (`balanced`, paired 95% CI `[-0.81%, +1.72%]`, status `pass`, `50` hot ops skipped)
+  - `spn_stream_cipher.c` (`13.782ms` base, `N=30` paired): `+21.79%` (`full`) → **`-0.19%`** (`balanced`, paired 95% CI `[-1.16%, +0.90%]`, status `pass`, `40` hot ops skipped)
+  - `xorshift_cipher.c` (`N=30` + 3 warmup): `+183.54%` (`full`) → **`+0.39%`** (`balanced`, `95% CI [9.157, 9.383]ms`, `13` hot ops skipped)
 - **40-Kernel Stripped-ELF, Constant Blinding & CFG Validation:**
   - Behaviour preservation: `40 / 40` (`100%`)
-  - Stripped ELF (`-s`) machine instructions / bool-arith expansion: `+95.85%` / `+341.14%`
+  - Stripped ELF (`-s`) machine instructions / bool-arith expansion: `+95.87%` / `+341.07%`
   - Stripped object native basic-block expansion / McCabe delta: **`+86.67%`** / `+0.05`
   - CFG Ground-Truth Validation vs `LLVM opt -passes=dot-cfg`: `+129.26%` IR BB expansion, `1.95` BB MAE, **Pearson `r=0.968`** across 80 graphs
   - 40-kernel constant exposure (`25` kernels with hex literals): **`0/50` (`0.0%`)** recovered statically (though symbolically recoverable from live shares in Z3)
-  - `opt -O3` expression recovery / CFG simplification / survival ratio: `23.4%` / `0.0%` / `84.0%`
+  - `opt -O3` expression recovery / CFG simplification / survival ratio: `23.2%` / `0.0%` / `84.1%`
   - Structural SSA MBA pattern-oracle hits (Pre-`O3` → Post-`O3` residual): `422` → `137`
   - Structural IR classifiers: `NearestCentroid` `67.5% → 60.0%`, `kNN-3` `67.5% → 35.0%` (`40.0%` post-`O3`), `GaussianNB` `60.0% → 47.5%` (`47.5%` post-`O3`).
 <!-- END_CANONICAL_METRICS:RESEARCH_PAPER -->

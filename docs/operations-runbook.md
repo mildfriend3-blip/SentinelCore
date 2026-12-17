@@ -16,12 +16,12 @@ Before exposing `backend/server.py` outside loopback development:
    - Configure remote TLS checkpointing or AWS S3 Object Lock (`S3ObjectLockCheckpointSink`, `COMPLIANCE` mode, `require_tls=True`). Co-located local checkpoint paths are rejected when `SENTINELCORE_PRODUCTION=1`.
 3. **OIDC Authentication & TLS Proxy:**
    - Set `SENTINELCORE_OIDC_ISSUER`, `SENTINELCORE_OIDC_AUDIENCE`, `SENTINELCORE_OIDC_ALLOWED_ALGS` (default `ES256,RS256`), and HTTPS `SENTINELCORE_OIDC_JWKS_URL`.
-   - Note: `validate_jwks_url()` blocks private/link-local SSRF targets, non-HTTPS schemes (outside loopback tests), HTTP redirects (`_NoRedirectHandler`), and `>256KB` JWKS payloads (`MAX_JWKS_BYTES = 262144`).
+   - Note: `validate_jwks_url()` blocks private/link-local SSRF targets, non-HTTPS schemes (outside loopback tests), HTTP redirects (non-200 responses are rejected by `_fetch_jwks_document()`), and `>256KB` JWKS payloads (`MAX_JWKS_BYTES = 262144`).
    - Place `deploy/Caddyfile` (or Envoy/NGINX) in front of `backend/server.py` and set `SENTINELCORE_TLS_TERMINATED=1` when binding non-loopback interfaces.
 
 ## 2. Health, Dependency & Operations Endpoints
 
-- `GET /api/health` — Returns service version (`1.6.0`), status, and runtime checks.
+- `GET /api/health` — Returns service version (`2.0.0-rc.1`), status, and runtime checks.
 - `GET /api/dependencies` — Reports storage/KMS readiness (`production_mode`, `kek_resident_in_process`, active KEK version, latest rotation status, checkpoint sink state).
 - `GET /api/operations` — Returns recent `OperationTracker` telemetry without leaking bearer tokens, Vault tokens, or PEM keys (`redact_sensitive_text()`).
 

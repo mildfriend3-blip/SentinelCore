@@ -69,6 +69,7 @@ class TestSupplyChainSecurityGate(unittest.TestCase):
 
         sbom = build_sbom()
         self.assertEqual(sbom["bomFormat"], "CycloneDX")
+        self.assertEqual(sbom["metadata"]["component"]["version"], "2.0.0-rc.1")
         self.assertGreaterEqual(len(sbom["components"]), 5)
 
 

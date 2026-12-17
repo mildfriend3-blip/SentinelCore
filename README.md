@@ -39,7 +39,7 @@ set -a && source ~/.config/sentinelcore/sentinelcore.env && set +a
 
 # 3. Verify CI-attested benchmarks & CycloneDX SBOM from GitHub OIDC Sigstore
 gh run download --repo mildfriend3-blip/SentinelCore --branch release/v2.0.0-hardening --name sentinelcore-signed-benchmarks -D /tmp/sc-ci
-gh run download --repo mildfriend3-blip/SentinelCore --name sentinelcore-sbom -D /tmp/sc-ci
+gh run download --repo mildfriend3-blip/SentinelCore --branch release/v2.0.0-hardening --name sentinelcore-sbom -D /tmp/sc-ci
 gh attestation verify /tmp/sc-ci/benchmarks/latest_results.json --repo mildfriend3-blip/SentinelCore
 gh attestation verify /tmp/sc-ci/sbom.cdx.json --repo mildfriend3-blip/SentinelCore
 

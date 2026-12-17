@@ -16,8 +16,6 @@ This is a release candidate. It is not a final production sign-off. Live AWS Obj
 
 ---
 
-# Changelog
-
 ## [v1.6.0] — 2026-12-17
 
 ### Added & Hardened

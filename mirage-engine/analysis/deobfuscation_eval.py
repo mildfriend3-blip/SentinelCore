@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import subprocess
 import sys
@@ -167,6 +168,7 @@ def evaluate_corpus() -> dict[str, Any]:
             subprocess.run(["clang", "-O2", "-S", "-emit-llvm", str(src), "-o", str(base_ll)], check=True)
             subprocess.run(
                 ["opt", f"-load-pass-plugin={PLUGIN_PATH}", "-passes=mirage-cc", "-S", str(base_ll), "-o", str(mir_ll)],
+                env={**os.environ, "MIRAGE_PROFILE": "full"},
                 check=True,
             )
             subprocess.run(["opt", "-passes=default<O3>", "-S", str(mir_ll), "-o", str(rec_ll)], check=True)
@@ -174,6 +176,7 @@ def evaluate_corpus() -> dict[str, Any]:
             subprocess.run(["clang", "-O2", "-s", str(src), "-o", str(base_bin)], check=True)
             subprocess.run(
                 ["clang", "-O2", "-s", f"-fpass-plugin={PLUGIN_PATH}", str(src), "-o", str(mir_bin)],
+                env={**os.environ, "MIRAGE_PROFILE": "full"},
                 check=True,
             )
 

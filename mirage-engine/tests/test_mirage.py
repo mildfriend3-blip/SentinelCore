@@ -1,6 +1,7 @@
 """Automated tests for MirageCC LLVM pass plugin."""
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -117,6 +118,24 @@ entry:
 
         self.assertIsNone(_z3_lift_single_bb_expr("define i32 @kernel(i32 %0) {\n  %1 = add i32 %75, 1\n  ret i32 %1\n}\n", _DummyZ3))
         self.assertIsNotNone(_z3_lift_single_bb_expr("define i32 @kernel(i32 %0) {\n  %1 = add i32 %0, 5\n  ret i32 %1\n}\n", _DummyZ3))
+
+    def test_default_profile_is_balanced(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            src = td_path / "loop_probe.c"
+            out_bin = td_path / "loop_probe"
+            metrics_path = td_path / "mirage_metrics.json"
+            src.write_text(
+                "int main(void){ volatile unsigned x=1; for(unsigned i=0;i<10;i++) x+=i; return (int)(x&1); }\n",
+                encoding="utf-8",
+            )
+            env = {k: v for k, v in os.environ.items() if k != "MIRAGE_PROFILE"}
+            env["MIRAGE_METRICS_OUT"] = str(metrics_path)
+            plugin = MIRAGE_DIR / "libMirageCC.so"
+            subprocess.run(["clang", "-O2", f"-fpass-plugin={plugin}", str(src), "-o", str(out_bin)], env=env, check=True)
+            data = json.loads(metrics_path.read_text(encoding="utf-8"))
+            self.assertEqual(data["profile"], "balanced")
+            self.assertGreater(data["skipped_hot_loop_ops"], 0)
 
 
 if __name__ == "__main__":

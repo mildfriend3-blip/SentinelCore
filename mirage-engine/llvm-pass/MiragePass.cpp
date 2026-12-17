@@ -77,7 +77,7 @@ public:
       }
     }
 
-    std::string profile = "full";
+    std::string profile = "balanced";
     if (const char *envProf = std::getenv("MIRAGE_PROFILE")) {
       profile = envProf;
     }

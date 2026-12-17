@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -168,7 +169,8 @@ def _strip_object(c_src: Path, out_obj: Path, plugin: Path | None = None) -> Non
     if plugin is not None:
         cmd.append(f"-fpass-plugin={plugin}")
     cmd.extend([str(c_src), "-o", str(out_obj)])
-    subprocess.run(cmd, check=True)
+    env = {**os.environ, "MIRAGE_PROFILE": os.environ.get("MIRAGE_PROFILE", "full")} if plugin is not None else None
+    subprocess.run(cmd, env=env, check=True)
     strip_tool = shutil.which("llvm-strip") or shutil.which("strip")
     if strip_tool:
         subprocess.run([strip_tool, "--strip-all", str(out_obj)], check=True)
@@ -607,6 +609,7 @@ def evaluate_re_workflows() -> dict[str, Any]:
             subprocess.run(["clang", "-O2", "-S", "-emit-llvm", str(src), "-o", str(base_ll)], check=True)
             subprocess.run(
                 ["opt", f"-load-pass-plugin={PLUGIN_PATH}", "-passes=mirage-cc", "-S", str(base_ll), "-o", str(mir_ll)],
+                env={**os.environ, "MIRAGE_PROFILE": "full"},
                 check=True,
             )
             subprocess.run(["opt", "-passes=default<O3>", "-S", str(mir_ll), "-o", str(rec_ll)], check=True)
@@ -647,6 +650,7 @@ def evaluate_re_workflows() -> dict[str, Any]:
             subprocess.run(["clang", "-O2", "-s", str(src), "-o", str(base_bin)], check=True)
             subprocess.run(
                 ["clang", "-O2", "-s", f"-fpass-plugin={PLUGIN_PATH}", str(src), "-o", str(mir_bin)],
+                env={**os.environ, "MIRAGE_PROFILE": "full"},
                 check=True,
             )
             b_cfg = analyze_stripped_native_cfg(base_bin)
@@ -710,7 +714,11 @@ def evaluate_re_workflows() -> dict[str, Any]:
                 b_exe = tmp_dir / f"{c_src.stem}_r2b"
                 m_exe = tmp_dir / f"{c_src.stem}_r2m"
                 subprocess.run(["clang", "-O2", "-s", str(c_src), "-o", str(b_exe)], check=True)
-                subprocess.run(["clang", "-O2", "-s", f"-fpass-plugin={PLUGIN_PATH}", str(c_src), "-o", str(m_exe)], check=True)
+                subprocess.run(
+                    ["clang", "-O2", "-s", f"-fpass-plugin={PLUGIN_PATH}", str(c_src), "-o", str(m_exe)],
+                    env={**os.environ, "MIRAGE_PROFILE": "full"},
+                    check=True,
+                )
                 r2_p = _probe_external_decompiler_sample(b_exe, m_exe)
                 if r2_p.get("available"):
                     ext_decompiler_reports.append({"sample": f"corpus/{c_src.name}", **r2_p})

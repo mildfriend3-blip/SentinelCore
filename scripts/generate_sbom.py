@@ -66,11 +66,11 @@ def build_sbom(version: str = "2.0.0-rc.1") -> dict[str, Any]:
     seen_packages: set[tuple[str, str]] = set()
     for dist in distributions:
         raw_name = dist.metadata.get("Name")
-        version = dist.version
-        if not raw_name or not version:
+        package_version = dist.version
+        if not raw_name or not package_version:
             continue
         normalized_name = re.sub(r"[-_.]+", "-", raw_name).lower()
-        identity = (normalized_name, version)
+        identity = (normalized_name, package_version)
         if identity in seen_packages:
             continue
         seen_packages.add(identity)

@@ -58,7 +58,7 @@ class TestJwksEgress(unittest.TestCase):
         cls.thread.join(timeout=2)
 
     @staticmethod
-    def _loopback_dns(_host: str, port: int, **_kwargs: object) -> list[tuple]:
+    def _loopback_dns(_host: str, port: int, *_args: object, **_kwargs: object) -> list[tuple]:
         return [
             (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("127.0.0.1", port))
         ]

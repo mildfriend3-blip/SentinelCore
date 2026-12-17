@@ -65,7 +65,7 @@ class TestJwksEgress(unittest.TestCase):
 
     def test_jwks_tls_context_rejects_legacy_tls_versions(self) -> None:
         context = auth._create_jwks_ssl_context()
-        self.assertGreaterEqual(context.minimum_version, socket.TLSVersion.TLSv1_2 if hasattr(socket, "TLSVersion") else auth.ssl.TLSVersion.TLSv1_2)
+        self.assertGreaterEqual(context.minimum_version, auth.ssl.TLSVersion.TLSv1_2)
 
     def test_dns_resolution_failure_fails_closed(self) -> None:
         with mock.patch("auth.socket.getaddrinfo", side_effect=socket.gaierror("simulated DNS failure")):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import hashlib
 import hmac
 import ipaddress
@@ -10,6 +11,7 @@ import json
 import os
 import secrets
 import socket
+import ssl
 import sqlite3
 import threading
 import time
@@ -127,51 +129,146 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         raise SSRFBlockedError(f"Outbound HTTP redirect blocked by SSRF policy ({code})")
 
 
-def validate_jwks_url(url: str, *, allow_loopback_http: bool = True) -> str:
-    """Validate JWKS endpoint URL against SSRF, unsupported schemes, private IPs, and metadata ranges."""
-    parsed = urllib.parse.urlparse(url.strip())
+def _resolve_jwks_target(
+    url: str, *, allow_loopback_http: bool = True
+) -> tuple[urllib.parse.SplitResult, list[ipaddress.IPv4Address | ipaddress.IPv6Address]]:
+    """Resolve and validate every JWKS destination address; fail closed on DNS errors."""
+    try:
+        parsed = urllib.parse.urlsplit(url.strip())
+        port = parsed.port
+    except ValueError as exc:
+        raise SSRFBlockedError("Malformed JWKS URL or port") from exc
+
     scheme = parsed.scheme.lower()
     if scheme not in ("http", "https"):
         raise SSRFBlockedError(f"Unsupported URL scheme '{scheme}' for JWKS endpoint")
+    if parsed.username is not None or parsed.password is not None:
+        raise SSRFBlockedError("JWKS URL user-info is not permitted")
+    if parsed.fragment:
+        raise SSRFBlockedError("JWKS URL fragments are not permitted")
+
     host = (parsed.hostname or "").strip().lower()
     if not host:
         raise SSRFBlockedError("JWKS URL missing hostname")
 
-    is_loopback_host = host in ("localhost", "127.0.0.1", "::1")
-    if scheme == "http" and not (allow_loopback_http and is_loopback_host):
-        raise SSRFBlockedError("JWKS endpoint requires https:// (non-loopback http:// blocked)")
-    if not allow_loopback_http and is_loopback_host:
+    explicit_loopback_name = host in ("localhost", "127.0.0.1", "::1")
+    if scheme == "http" and not (allow_loopback_http and explicit_loopback_name):
+        raise SSRFBlockedError("JWKS endpoint requires HTTPS; HTTP is permitted only for explicit loopback hosts")
+    if explicit_loopback_name and not allow_loopback_http:
         raise SSRFBlockedError("Loopback JWKS endpoint blocked in production SSRF mode")
 
-    candidate_ips: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
     try:
-        candidate_ips.append(ipaddress.ip_address(host))
+        literal = ipaddress.ip_address(host)
+        addresses = [literal]
     except ValueError:
-        if not is_loopback_host:
+        try:
+            infos = socket.getaddrinfo(
+                host,
+                port or (443 if scheme == "https" else 80),
+                type=socket.SOCK_STREAM,
+            )
+        except OSError as exc:
+            raise SSRFBlockedError("JWKS hostname resolution failed; refusing outbound request") from exc
+        addresses = []
+        for info in infos:
             try:
-                infos = socket.getaddrinfo(host, parsed.port or (443 if scheme == "https" else 80), type=socket.SOCK_STREAM)
-                for info in infos:
-                    ip_str = info[4][0].split("%")[0]
-                    candidate_ips.append(ipaddress.ip_address(ip_str))
-            except OSError:
-                pass
+                addresses.append(ipaddress.ip_address(info[4][0].split("%")[0]))
+            except (ValueError, IndexError, TypeError) as exc:
+                raise SSRFBlockedError("JWKS DNS returned an invalid address") from exc
 
-    for ip_obj in candidate_ips:
-        if ip_obj.is_loopback:
-            if not allow_loopback_http:
-                raise SSRFBlockedError(f"Loopback IP {ip_obj} blocked in production SSRF mode")
+    # De-duplicate while preserving resolver order. Empty DNS answers fail closed.
+    addresses = list(dict.fromkeys(addresses))
+    if not addresses:
+        raise SSRFBlockedError("JWKS hostname resolved to no addresses")
+
+    for address in addresses:
+        if address.is_loopback:
+            if not (allow_loopback_http and explicit_loopback_name):
+                raise SSRFBlockedError(f"Loopback IP {address} blocked by JWKS SSRF policy")
             continue
-        if (
-            ip_obj.is_private
-            or ip_obj.is_link_local
-            or ip_obj.is_multicast
-            or ip_obj.is_reserved
-            or ip_obj.is_unspecified
-        ):
-            raise SSRFBlockedError(f"Non-public IP {ip_obj} blocked by SSRF policy")
+        if not address.is_global:
+            raise SSRFBlockedError(f"Non-global IP {address} blocked by JWKS SSRF policy")
 
+    return parsed, addresses
+
+
+def validate_jwks_url(url: str, *, allow_loopback_http: bool = True) -> str:
+    """Validate the JWKS URL and all resolved addresses; DNS failures are rejected."""
+    _resolve_jwks_target(url, allow_loopback_http=allow_loopback_http)
     return url.strip()
 
+
+def _fetch_jwks_document(url: str, *, allow_loopback_http: bool = True) -> dict[str, Any]:
+    """Fetch JWKS over a socket pinned to a validated IP, preventing DNS-rebinding TOCTOU."""
+    parsed, addresses = _resolve_jwks_target(url, allow_loopback_http=allow_loopback_http)
+    host = parsed.hostname or ""
+    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    path = urllib.parse.quote(parsed.path or "/", safe="/%:@!$&'()*+,;=-._~")
+    if parsed.query:
+        path += "?" + urllib.parse.quote(parsed.query, safe="=&?/:@!$'()*+,;%-._~")
+
+    last_error: OSError | None = None
+    for address in addresses:
+        raw_sock: socket.socket | None = None
+        conn_sock: socket.socket | None = None
+        response: http.client.HTTPResponse | None = None
+        try:
+            # The destination is an IP literal from the validated DNS answer. No second
+            # hostname lookup occurs when opening the TCP connection.
+            raw_sock = socket.create_connection((str(address), port), timeout=3.0)
+            conn_sock = raw_sock
+            if parsed.scheme.lower() == "https":
+                context = ssl.create_default_context()
+                conn_sock = context.wrap_socket(raw_sock, server_hostname=host)
+                raw_sock = None  # ownership transferred to TLS socket
+
+            host_header = f"[{host}]" if ":" in host else host
+            if parsed.port is not None:
+                host_header = f"{host_header}:{parsed.port}"
+            request = (
+                f"GET {path} HTTP/1.1\r\n"
+                f"Host: {host_header}\r\n"
+                "Accept: application/json\r\n"
+                "Connection: close\r\n"
+                "User-Agent: SentinelCore-JWKS/2.0\r\n\r\n"
+            ).encode("ascii")
+            conn_sock.settimeout(3.0)
+            conn_sock.sendall(request)
+            response = http.client.HTTPResponse(conn_sock)
+            response.begin()
+            if response.status != 200:
+                raise SSRFBlockedError(f"JWKS endpoint returned HTTP {response.status}; redirects are not followed")
+            content_length = response.getheader("Content-Length")
+            if content_length is not None:
+                try:
+                    if int(content_length) > MAX_JWKS_BYTES:
+                        raise SSRFBlockedError("JWKS response exceeds configured size limit")
+                except ValueError as exc:
+                    raise SSRFBlockedError("JWKS endpoint returned an invalid Content-Length") from exc
+            body = response.read(MAX_JWKS_BYTES + 1)
+            if len(body) > MAX_JWKS_BYTES:
+                raise SSRFBlockedError("JWKS response exceeds configured size limit")
+            try:
+                document = json.loads(body.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise SSRFBlockedError("JWKS endpoint returned invalid JSON") from exc
+            if not isinstance(document, dict):
+                raise SSRFBlockedError("JWKS response must be a JSON object")
+            return document
+        except SSRFBlockedError:
+            raise
+        except OSError as exc:
+            last_error = exc
+            continue
+        finally:
+            if response is not None:
+                response.close()
+            if conn_sock is not None:
+                conn_sock.close()
+            if raw_sock is not None:
+                raw_sock.close()
+
+    raise SSRFBlockedError("Could not connect to any validated JWKS address") from last_error
 
 class OidcJwtVerifier:
     """Strict stateless OIDC/JWT Bearer token verifier supporting HS256, RS256, and ES256 JWKS."""
@@ -333,13 +430,10 @@ class OidcJwtVerifier:
 
         if self.jwks_url:
             try:
-                safe_url = validate_jwks_url(self.jwks_url, allow_loopback_http=self.allow_loopback_jwks)
-                opener = urllib.request.build_opener(_NoRedirectHandler())
-                with opener.open(safe_url, timeout=3.0) as resp:
-                    raw = resp.read(MAX_JWKS_BYTES + 1)
-                    if len(raw) > MAX_JWKS_BYTES:
-                        return None
-                    self._load_jwks(json.loads(raw.decode("utf-8")))
+                document = _fetch_jwks_document(
+                    self.jwks_url, allow_loopback_http=self.allow_loopback_jwks
+                )
+                self._load_jwks(document)
             except Exception:
                 return None
             with self._jwks_lock:

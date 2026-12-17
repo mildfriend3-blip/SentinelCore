@@ -294,10 +294,12 @@ class TestKmsAndWormCompliance(unittest.TestCase):
                 verify=s3_ca if s3_ca else True,
             )
             obj_key = f"{s3_sink.prefix}seq_{int(checkpoints[0]['seq']):012d}.json"
-            retention = s3_client.get_object_retention(Bucket=s3_bucket, Key=obj_key)["Retention"]
-            self.assertEqual(retention["Mode"], "COMPLIANCE")
+            head = s3_client.head_object(Bucket=s3_bucket, Key=obj_key)
+            self.assertEqual(head.get("ObjectLockMode"), "COMPLIANCE")
+            self.assertIn("ObjectLockRetainUntilDate", head)
+            ver_id = head["VersionId"]
             with self.assertRaises(ClientError) as ctx:
-                s3_client.delete_object(Bucket=s3_bucket, Key=obj_key)
+                s3_client.delete_object(Bucket=s3_bucket, Key=obj_key, VersionId=ver_id)
             self.assertEqual(ctx.exception.response["ResponseMetadata"]["HTTPStatusCode"], 403)
 
 

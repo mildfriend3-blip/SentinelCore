@@ -71,6 +71,9 @@ class TestSupplyChainSecurityGate(unittest.TestCase):
         self.assertEqual(sbom["bomFormat"], "CycloneDX")
         self.assertEqual(sbom["metadata"]["component"]["version"], "2.0.0-rc.1")
         self.assertGreaterEqual(len(sbom["components"]), 5)
+        sbom_names = {component["name"] for component in sbom["components"]}
+        self.assertIn("fastapi", sbom_names)
+        self.assertIn("uvicorn", sbom_names)
 
 
 if __name__ == "__main__":

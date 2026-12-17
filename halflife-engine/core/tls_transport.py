@@ -30,15 +30,17 @@ def validate_endpoint_url(
     if scheme not in ("https", "http") or not parsed.netloc or not parsed.hostname:
         raise ValueError(f"Invalid endpoint URL '{url}': expected https:// or http:// URL with host")
 
-    if scheme == "http" and os.environ.get(env_override) != "1":
-        if not is_loopback_host(parsed.hostname):
-            raise ValueError(
-                f"Refusing insecure http:// transport for non-loopback endpoint '{url}'. "
-                f"Configure https:// (recommended) or set {env_override}=1 for local development."
-            )
+    if scheme == "http":
+        # A development override may relax the non-loopback policy, but it must never
+        # override a caller's explicit require_tls=True / allow_loopback_http=False.
         if not allow_loopback_http:
             raise ValueError(
                 f"TLS required for endpoint '{url}' (require_tls=True rejected plain http://)."
+            )
+        if not is_loopback_host(parsed.hostname) and os.environ.get(env_override) != "1":
+            raise ValueError(
+                f"Refusing insecure http:// transport for non-loopback endpoint '{url}'. "
+                f"Configure https:// (recommended) or set {env_override}=1 for local development."
             )
     return url.strip().rstrip("/")
 

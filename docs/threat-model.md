@@ -21,15 +21,15 @@ SentinelCore follows a strict evidence-first rule: **no security guarantee is cl
 ## MirageCC Threat Model (Experimental Research Platform)
 
 <!-- BEGIN_CANONICAL_METRICS:THREAT_MODEL -->
-### Canonical Measured MirageCC Evidence (`Android` / `aarch64`, commit `57d9e4c`, `ci_run_id=None`)
+### Canonical Measured MirageCC Evidence (`Android` / `aarch64`, commit `48b7e1c`, `ci_run_id=None`)
 - **Provenance & Variance Scope:** This committed block measures the local snapshot (`Android/aarch64` when regenerated locally, `ci_run_id=null`); the `Linux/x86_64` CI runner regenerates its own OIDC-attested measurements on GitHub Pages. Negative `balanced` deltas are timing jitter within stdev, not speedups.
-- **Static Constant & CFG Surface:** Two-share entry-hoisted XOR blinding reduces 40-kernel stripped-object hex constant exposure to **`0/50` (`0.0`)** (`0.2` across the 5 sample executables due to a `.rodata` array in `quicksort_bench.c`). Decoy CFG diamonds and MBA expand stripped-ELF (`-s`) instructions by **`+95.91%`** and stripped-object native basic blocks by **`+86.67%`** (validated against LLVM `opt -passes=dot-cfg`: `MAE=1.95` BBs, `r=0.968` across 80 graphs).
+- **Static Constant & CFG Surface:** Two-share entry-hoisted XOR blinding reduces 40-kernel stripped-object hex constant exposure to **`0/50` (`0.0`)** (`0.2` across the 5 sample executables due to a `.rodata` array in `quicksort_bench.c`). Decoy CFG diamonds and MBA expand stripped-ELF (`-s`) instructions by **`+95.83%`** and stripped-object native basic blocks by **`+86.67%`** (validated against LLVM `opt -passes=dot-cfg`: `MAE=1.95` BBs, `r=0.968` across 80 graphs).
 - **Classifier Feature Shift (40 Kernels):** `NearestCentroid` `67.5% → 60.0%`, `kNN-3` `67.5% → 35.0%` (`40.0%` post-`O3`), `GaussianNB` `60.0% → 47.5%` (`47.5%` post-`O3`).
 - **Pattern, Formal Z3 Translation & Symbolic Recovery:** Our SSA MBA pattern oracle identifies `422` injected patterns pre-`O3` and `137` post-`O3`; `test_llvm_formal_translation.py` + `Z3` (`ubuntu-latest` CI) prove Alive2-style target path coverage AND `base_defined => mir_defined & base_ret == mir_ret` across loop-free integer IR (failing closed with `solver_timeout` on any Z3 `unknown`), while demonstrating that 2-share constant blinding resists static scanning yet remains recoverable from live shares.
 - **Realistic Workload Latency (`full` vs `balanced` `MIRAGE_PROFILE`, `internal_clock_monotonic`, `N=30`):**
-  - `matrix_convolve.c` (`24.797ms` base med): `+124.12%` (`full`) → **`+0.51%`** (`balanced`, paired 95% CI `[-0.60%, +1.98%]`, status `pass`)
-  - `sha256_merkle_batch.c` (`25.974ms` base med): `+130.21%` (`full`) → **`+0.89%`** (`balanced`, paired 95% CI `[+0.23%, +1.50%]`, status `pass`)
-  - `spn_stream_cipher.c` (`16.908ms` base med): `+19.43%` (`full`) → **`-0.23%`** (`balanced`, paired 95% CI `[-1.12%, +0.85%]`, status `pass`)
+  - `matrix_convolve.c` (`28.925ms` base med): `+121.86%` (`full`) → **`-0.09%`** (`balanced`, paired 95% CI `[-3.26%, +0.17%]`, status `pass`)
+  - `sha256_merkle_batch.c` (`29.797ms` base med): `+130.58%` (`full`) → **`+0.70%`** (`balanced`, paired 95% CI `[-1.55%, +2.99%]`, status `pass`)
+  - `spn_stream_cipher.c` (`21.056ms` base med): `+19.02%` (`full`) → **`-3.89%`** (`balanced`, paired 95% CI `[-2.81%, +0.41%]`, status `pass`)
 <!-- END_CANONICAL_METRICS:THREAT_MODEL -->
 
 ### Known Limitations (v1.5 Scope — MirageCC)

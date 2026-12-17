@@ -7,6 +7,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import ssl
 import sys
 import tempfile
 import unittest
@@ -28,7 +29,7 @@ from audit.remote_server import (
     start_reference_s3_object_lock_server,
 )
 from core.engine import HalfLifeEngine, RecordExpiredError
-from core.tls_transport import generate_ephemeral_loopback_cert
+from core.tls_transport import build_client_ssl_context, generate_ephemeral_loopback_cert
 from encryption.crypto import generate_key
 from encryption.key_provider import KeyProvider, KeyProviderInfo
 from encryption.kms import (
@@ -51,6 +52,12 @@ def _raw_http(url: str, method: str, headers: dict[str, str], body: bytes | None
 
 
 class TestKmsAndWormCompliance(unittest.TestCase):
+    def test_client_ssl_context_enforces_tls12_and_certificate_verification(self) -> None:
+        context = build_client_ssl_context()
+        self.assertGreaterEqual(context.minimum_version, ssl.TLSVersion.TLSv1_2)
+        self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+
     def test_external_http_kms_isolates_kek_and_enforces_revocation(self) -> None:
         kms_token = "kms-secret-token"
         cp_token = "worm-cp-token"

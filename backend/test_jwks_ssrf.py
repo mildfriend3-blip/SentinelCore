@@ -29,6 +29,17 @@ class _JWKSHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(auth.MAX_JWKS_BYTES + 1))
             self.end_headers()
             return
+        if self.path == "/bad-length":
+            self.send_response(200)
+            self.send_header("Content-Length", "not-a-number")
+            self.end_headers()
+            return
+        if self.path == "/stream-large":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b"x" * (auth.MAX_JWKS_BYTES + 1))
+            return
         if self.path == "/invalid":
             body = b"[]"
         else:
@@ -72,6 +83,11 @@ class TestJwksEgress(unittest.TestCase):
             with self.assertRaises(auth.SSRFBlockedError):
                 auth.validate_jwks_url("https://idp.example.test/jwks.json")
 
+    def test_empty_dns_answers_fail_closed(self) -> None:
+        with mock.patch("auth.socket.getaddrinfo", return_value=[]):
+            with self.assertRaises(auth.SSRFBlockedError):
+                auth.validate_jwks_url("https://idp.example.test/jwks.json")
+
     def test_mixed_public_and_private_dns_answers_fail_closed(self) -> None:
         answers = [
             (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", 0)),
@@ -105,6 +121,16 @@ class TestJwksEgress(unittest.TestCase):
 
     def test_oversized_response_is_rejected_before_read(self) -> None:
         url = f"http://127.0.0.1:{self.port}/large"
+        with self.assertRaises(auth.SSRFBlockedError):
+            auth._fetch_jwks_document(url, allow_loopback_http=True)
+
+    def test_invalid_content_length_is_rejected(self) -> None:
+        url = f"http://127.0.0.1:{self.port}/bad-length"
+        with self.assertRaises(auth.SSRFBlockedError):
+            auth._fetch_jwks_document(url, allow_loopback_http=True)
+
+    def test_oversized_stream_without_content_length_is_rejected(self) -> None:
+        url = f"http://127.0.0.1:{self.port}/stream-large"
         with self.assertRaises(auth.SSRFBlockedError):
             auth._fetch_jwks_document(url, allow_loopback_http=True)
 

@@ -132,6 +132,9 @@ def _make_concrete_z3_shim(arg_values: list[int]) -> Any:
         def And(self, *args: Any) -> bool:
             return all(bool(a) for a in args)
 
+        def Or(self, *args: Any) -> bool:
+            return any(bool(a) for a in args)
+
         def Not(self, a: Any) -> bool:
             return not bool(a)
 
@@ -311,6 +314,37 @@ entry:
             _mode, neg_res = self._run_equivalence_check(unwrapped_base, poisoned_mir)
             self.assertFalse(neg_res["proven"], msg=f"Validator failed to detect shl nsw poison bug: {neg_res}")
             self.assertEqual(neg_res["status"], "counterexample_found")
+
+    def test_formal_path_coverage_rejects_dropped_target_branch(self) -> None:
+        base_two_arm = """
+define i32 @two_arm(i32 %sel, i32 %x) {
+entry:
+  %c = icmp eq i32 %sel, 0
+  br i1 %c, label %arm0, label %arm1
+arm0:
+  %r0 = add i32 %x, 11
+  ret i32 %r0
+arm1:
+  %r1 = xor i32 %x, 99
+  ret i32 %r1
+}
+"""
+        mir_dropped_arm1 = """
+define i32 @two_arm(i32 %sel, i32 %x) {
+entry:
+  %c = icmp eq i32 %sel, 0
+  br i1 %c, label %arm0, label %arm1_unreachable
+arm0:
+  %r0 = add i32 %x, 11
+  ret i32 %r0
+arm1_unreachable:
+  unreachable
+}
+"""
+        _mode, res = self._run_equivalence_check(base_two_arm, mir_dropped_arm1)
+        self.assertFalse(res["proven"], msg=f"Validator failed to reject uncovered target branch: {res}")
+        self.assertEqual(res["status"], "uncovered_target_path")
+        self.assertFalse(res["path_coverage_verified"])
 
     def test_compiled_corpus_kernels_translation_equivalence(self) -> None:
         corpus_dir = MIRAGE_DIR / "benchmarks" / "corpus"

@@ -613,12 +613,37 @@ def lift_function_to_z3(
         _exec_block(first_label, None, frozenset(), z3_mod.BoolVal(True), init_def, init_env, {}, {})
     except ValueError:
         return None
-    if not outcomes:
-        return None
     return arg_syms, outcomes
 
 
 def _check_paths(base_paths: list[PathOutcome], mir_paths: list[PathOutcome], z3_mod: Any, timeout_ms: int) -> dict[str, Any]:
+    if not base_paths:
+        return {"status": "unsupported_ir", "proven": False, "path_coverage_verified": False, "reason": "No returning baseline paths"}
+    # 1. Completeness: every defined input reaching a baseline path MUST be covered by >=1 target path
+    all_mir_conds = [mp.path_cond for mp in mir_paths]
+    any_mir_path = (
+        z3_mod.BoolVal(False)
+        if not all_mir_conds
+        else (z3_mod.Or(*all_mir_conds) if len(all_mir_conds) > 1 else all_mir_conds[0])
+    )
+    for bp in base_paths:
+        cov_obligation = z3_mod.Implies(z3_mod.And(bp.path_cond, bp.defined_cond), any_mir_path)
+        s_cov = _make_solver(z3_mod, timeout_ms)
+        s_cov.add(z3_mod.Not(cov_obligation))
+        cov_res = s_cov.check()
+        if cov_res != z3_mod.unsat:
+            is_timeout = cov_res != z3_mod.sat
+            return {
+                "status": "solver_timeout" if is_timeout else "uncovered_target_path",
+                "proven": False,
+                "path_coverage_verified": False,
+                "pairs_checked": 0,
+                "base_paths": len(base_paths),
+                "mir_paths": len(mir_paths),
+                "counterexample": str(cov_res) if is_timeout else str(s_cov.model()),
+            }
+
+    # 2. Refinement: every jointly feasible (bp, mp) pair preserves definedness & exact return value
     pairs_checked = 0
     for bp in base_paths:
         for mp in mir_paths:
@@ -640,6 +665,7 @@ def _check_paths(base_paths: list[PathOutcome], mir_paths: list[PathOutcome], z3
                 return {
                     "status": "solver_timeout" if is_timeout else "counterexample_found",
                     "proven": False,
+                    "path_coverage_verified": True,
                     "pairs_checked": pairs_checked,
                     "base_paths": len(base_paths),
                     "mir_paths": len(mir_paths),
@@ -647,10 +673,11 @@ def _check_paths(base_paths: list[PathOutcome], mir_paths: list[PathOutcome], z3
                 }
 
     if pairs_checked == 0:
-        return {"status": "no_joint_paths", "proven": False, "pairs_checked": 0}
+        return {"status": "no_joint_paths", "proven": False, "path_coverage_verified": False, "pairs_checked": 0}
     return {
         "status": "unsat_refinement_verified",
         "proven": True,
+        "path_coverage_verified": True,
         "pairs_checked": pairs_checked,
         "base_paths": len(base_paths),
         "mir_paths": len(mir_paths),

@@ -7,7 +7,7 @@
 - JWKS DNS resolution now fails closed; every DNS answer is checked and mixed public/private answers are rejected.
 - JWKS retrieval connects directly to a validated IP address to prevent DNS-rebinding time-of-check/time-of-use gaps, while preserving HTTPS SNI and certificate hostname verification.
 - Redirects are not followed, response size is bounded, and malformed/user-info URLs and non-object JSON responses are rejected.
-- JWKS TLS now explicitly requires TLS 1.2 or newer; added 11 focused egress/TLS regression tests and made them mandatory in CI.
+- JWKS TLS now explicitly requires TLS 1.2 or newer; added **12 focused egress/TLS regression tests** and made them mandatory in CI.
 - Added [v2.0.0 release gates](docs/v2.0.0-release-gates.md), explicitly separating automated checks from live infrastructure and independent-review requirements.
 
 ### Release status
@@ -36,8 +36,7 @@ This is a release candidate. It is not a final production sign-off. Live AWS Obj
   - Updated `MiragePass.cpp` `resolveDirectCallee` to unwrap `GlobalAlias` targets and `stripPointerCasts()` chains alongside `switch` CFG edge preservation.
   - Added `-fsanitize=undefined -fno-sanitize-recover=all` fuzz validation, `minimize_failing_case()` ddmin reducer in `fuzz_equivalence.py`, and negative `unsupported_ir` tests (`fadd`, `ptr`, `gep`, `atomicrmw`) in `test_llvm_formal_translation.py`.
 - **Dashboard & Documentation (`dashboard/index.html`, `docs/`):**
-  - Upgraded `dashboard/index.html` to `v1.6.0` with health/dependency/rotation/operations status panel, explicit Simulated WebCrypto vs External KMS badge, tenant filter, per-record verification, XSS-safe escaping (`esc()`), Full vs Balanced comparison bars with 95% CIs, and Reproducibility commands.
-  - Added `SECURITY.md`, `CHANGELOG.md`, `docs/crypto-design.md`, `docs/erasure-guarantees.md`, `docs/formal-verification.md`, `docs/benchmark-methodology.md`, `docs/disaster-recovery.md`, `docs/operations-runbook.md`, and `docs/limitations.md`; expanded `docs/architecture.md` with System, Data-Flow, and Threat-Boundary Mermaid diagrams.
+  - Upgraded `dashboard/index.html` to `v1.6.0` with health/dependency/rotation/operations status panel, explicit Simulated WebCrypto vs External KMS badge, tenant filter, per-record verification, XSS-safe escaping (`esc()`), Full vs Balanced comparison bars with 95% CIs, and Reproducibility commands; expanded docs with security, operations, and architecture references.
 
 ### Remaining External Gates (Unchanged & Explicitly Unclaimed)
 

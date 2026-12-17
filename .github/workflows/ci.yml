@@ -2,7 +2,7 @@ name: SentinelCore CI & GitHub Pages
 
 on:
   push:
-    branches: [main]
+    branches: [main, release/v2.0.0-hardening]
   pull_request:
     branches: [main]
 
@@ -41,8 +41,8 @@ jobs:
           python3 scripts/security_scan.py
 
       - name: Attest CycloneDX SBOM via GitHub OIDC Sigstore
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/v2.0.0-hardening')
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: sbom.cdx.json
 
@@ -152,7 +152,7 @@ jobs:
 
       - name: Attest signed benchmark artifacts via GitHub OIDC Sigstore
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             benchmarks/latest_results.json

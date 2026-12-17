@@ -11,6 +11,7 @@ import ssl
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -151,6 +152,21 @@ class TestKmsAndWormCompliance(unittest.TestCase):
                 )
         with self.assertRaises(ValueError):
             HttpKmsKeyProvider(kms_url="http://127.0.0.1:8200", auth_token="t", require_tls=True)
+
+        # The development override must never bypass an explicit TLS requirement.
+        with mock.patch.dict(os.environ, {"SENTINELCORE_ALLOW_INSECURE_HTTP": "1"}):
+            with self.assertRaises(ValueError):
+                HttpKmsKeyProvider(
+                    kms_url="http://127.0.0.1:8200",
+                    auth_token="t",
+                    require_tls=True,
+                )
+            with self.assertRaises(ValueError):
+                VaultTransitKeyProvider(
+                    vault_addr="http://127.0.0.1:8200",
+                    vault_token="t",
+                    require_tls=True,
+                )
 
         # 2. Live HTTPS TLS with CA-pinned Vault Transit + S3 Object Lock COMPLIANCE
         with tempfile.TemporaryDirectory() as td:

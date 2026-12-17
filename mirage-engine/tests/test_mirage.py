@@ -1077,6 +1077,88 @@ print(f"res={{99 if n == 3 else 42}} internal_ms=4.0")
             self.assertFalse(res_inc["mir_consistent"])
             self.assertFalse(res_inc["statistics_valid"])
 
+    def test_alias_bitcast_and_switch_phi_edges(self) -> None:
+        ll_src = r"""
+@hot_alias = alias i32 (i32), ptr @hot_aliased_fn
+@cold_alias = alias i32 (i32), ptr @cold_uncalled_fn
+
+define i32 @hot_aliased_fn(i32 %x) noinline {
+entry:
+  %r = xor i32 %x, 4660
+  ret i32 %r
+}
+
+define i32 @cold_uncalled_fn(i32 %x) noinline {
+entry:
+  %r = add i32 %x, 39612
+  ret i32 %r
+}
+
+define i32 @switch_driver(i32 %n) noinline {
+entry:
+  br label %loop
+
+loop:
+  %i = phi i32 [ 0, %entry ], [ %inc, %latch ]
+  %acc = phi i32 [ 0, %entry ], [ %next, %latch ]
+  %sw = and i32 %i, 3
+  switch i32 %sw, label %def [
+    i32 0, label %c0
+    i32 1, label %c1
+  ]
+
+c0:
+  %v0 = call i32 @hot_alias(i32 %i)
+  br label %latch
+
+c1:
+  %v1 = add i32 %acc, 7
+  br label %latch
+
+def:
+  %vd = xor i32 %acc, 13
+  br label %latch
+
+latch:
+  %next = phi i32 [ %v0, %c0 ], [ %v1, %c1 ], [ %vd, %def ]
+  %inc = add i32 %i, 1
+  %cmp = icmp slt i32 %inc, %n
+  br i1 %cmp, label %loop, label %done
+
+done:
+  ret i32 %next
+}
+"""
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            ll_in = td_path / "alias_switch.ll"
+            ll_out = td_path / "alias_switch_out.ll"
+            ll_in.write_text(ll_src, encoding="utf-8")
+            env = dict(os.environ, MIRAGE_PROFILE="balanced")
+            subprocess.run(
+                [
+                    "opt",
+                    "-S",
+                    f"-load-pass-plugin={MIRAGE_DIR / 'libMirageCC.so'}",
+                    "-passes=mirage-cc,verify",
+                    str(ll_in),
+                    "-o",
+                    str(ll_out),
+                ],
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            txt = ll_out.read_text(encoding="utf-8")
+            m_hot = re.search(r"^define [^{\n]*@hot_aliased_fn\(.*?^\}", txt, flags=re.MULTILINE | re.DOTALL)
+            m_cold = re.search(r"^define [^{\n]*@cold_uncalled_fn\(.*?^\}", txt, flags=re.MULTILINE | re.DOTALL)
+            self.assertIsNotNone(m_hot)
+            self.assertIsNotNone(m_cold)
+            assert m_hot is not None and m_cold is not None
+            self.assertNotIn("store volatile", m_hot.group(0), "Hot GlobalAlias target in loop was not skipped")
+            self.assertIn("store volatile", m_cold.group(0), "Cold uncalled GlobalAlias target lost protection")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

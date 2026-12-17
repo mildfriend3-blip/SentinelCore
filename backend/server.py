@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import base64
+import collections
 import json
 import os
+import re
 import sys
+import threading
+import time
 import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,8 +31,110 @@ from run_suite import run_full_suite
 DASHBOARD_DIR = ROOT / "dashboard"
 DATA_DIR = Path(os.environ.get("SENTINELCORE_DATA_DIR", str(ROOT / "data")))
 MAX_BODY_BYTES = int(os.environ.get("SENTINELCORE_MAX_BODY_BYTES", str(1024 * 1024)))
-ENGINE = HalfLifeEngine(DATA_DIR)
-AUTH = AuthStore(ENGINE.conn, lock=ENGINE._lock)
+PRODUCTION_MODE = os.environ.get("SENTINELCORE_PRODUCTION") == "1"
+ENGINE = HalfLifeEngine(DATA_DIR, production_mode=PRODUCTION_MODE)
+AUTH = AuthStore(ENGINE.conn, lock=ENGINE._lock, production_mode=PRODUCTION_MODE)
+
+_SECRET_PATTERNS = (
+    (re.compile(r"(Bearer\s+)[A-Za-z0-9._\-+=]+", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\b"), "[REDACTED_JWT]"),
+    (re.compile(r"\b(hvs\.[A-Za-z0-9_\-]+)\b"), "[REDACTED_VAULT_TOKEN]"),
+    (
+        re.compile(r'("(?:token|wrapped_dek|master_key|hs256_secret|auth_token|password)"\s*:\s*")[^"]+(")', re.IGNORECASE),
+        r"\1[REDACTED]\2",
+    ),
+)
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_.:@-]{1,96}$")
+
+
+def redact_sensitive_text(text: str) -> str:
+    """Scrub bearer tokens, JWTs, Vault tokens, and secret JSON fields from logs/diagnostics."""
+    out = text
+    for pat, repl in _SECRET_PATTERNS:
+        out = pat.sub(repl, out)
+    return out
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe per-key sliding-window rate limiter returning Retry-After when exceeded."""
+
+    def __init__(self, max_requests: int = 300, window_seconds: float = 60.0) -> None:
+        self.max_requests = max(1, int(max_requests))
+        self.window_seconds = max(1.0, float(window_seconds))
+        self._lock = threading.Lock()
+        self._buckets: dict[str, collections.deque[float]] = {}
+
+    def configure(self, *, max_requests: int, window_seconds: float = 60.0) -> None:
+        with self._lock:
+            self.max_requests = max(1, int(max_requests))
+            self.window_seconds = max(1.0, float(window_seconds))
+            self._buckets.clear()
+
+    def allow(self, key: str) -> tuple[bool, int]:
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+        with self._lock:
+            q = self._buckets.setdefault(key, collections.deque())
+            while q and q[0] <= cutoff:
+                q.popleft()
+            if len(q) >= self.max_requests:
+                retry_after = max(1, int(self.window_seconds - (now - q[0])) + 1)
+                return False, retry_after
+            q.append(now)
+            return True, 0
+
+
+class OperationTracker:
+    """In-memory counter & sanitized recent operation log for dashboard/ops telemetry."""
+
+    def __init__(self, max_entries: int = 40) -> None:
+        self._lock = threading.Lock()
+        self._max_entries = max_entries
+        self.succeeded = 0
+        self.failed = 0
+        self.recent: collections.deque[dict[str, Any]] = collections.deque(maxlen=max_entries)
+
+    def record(self, *, op: str, org_id: str, actor: str, status: int, detail: str = "") -> None:
+        ok = 200 <= status < 400
+        with self._lock:
+            if ok:
+                self.succeeded += 1
+            else:
+                self.failed += 1
+            self.recent.appendleft(
+                {
+                    "ts": round(time.time(), 3),
+                    "op": op,
+                    "org_id": org_id,
+                    "actor": redact_sensitive_text(actor),
+                    "status": status,
+                    "outcome": "succeeded" if ok else "failed",
+                    "detail": redact_sensitive_text(detail)[:160],
+                }
+            )
+
+    def snapshot(self, *, org_id: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            items = [e for e in self.recent if org_id is None or e["org_id"] == org_id]
+            return {
+                "succeeded": self.succeeded,
+                "failed": self.failed,
+                "recent": items[:15],
+            }
+
+
+RATE_LIMITER = SlidingWindowRateLimiter(
+    max_requests=int(os.environ.get("SENTINELCORE_RATE_LIMIT_RPM", "300")),
+    window_seconds=60.0,
+)
+OPS_TRACKER = OperationTracker()
+
+
+def _validate_safe_id(val: str, field: str) -> str:
+    clean = (val or "").strip()
+    if not clean or not _SAFE_ID_RE.match(clean):
+        raise ValueError(f"Invalid {field}: must match [A-Za-z0-9_.:@-]{{1,96}}")
+    return clean
 
 
 class PayloadTooLargeError(ValueError):
@@ -49,11 +155,24 @@ def allowed_cors_origins() -> set[str]:
 
 
 class SentinelHandler(BaseHTTPRequestHandler):
-    server_version = "SentinelCore/1.2"
+    server_version = "SentinelCore/1.6.0"
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         if os.environ.get("SENTINELCORE_QUIET") != "1":
-            super().log_message(format, *args)
+            rendered = redact_sensitive_text(format % args if args else format)
+            sys.stderr.write(f"{self.address_string()} - - [{self.log_date_time_string()}] {rendered}\n")
+
+    def _check_rate_limit(self, key: str) -> bool:
+        allowed, retry_after = RATE_LIMITER.allow(key)
+        if not allowed:
+            self._send_raw(
+                json.dumps({"error": "Rate limit exceeded", "code": "RATE_LIMITED", "retry_after_seconds": retry_after}, indent=2).encode("utf-8"),
+                "application/json; charset=utf-8",
+                status=429,
+                extra_headers={"Retry-After": str(retry_after)},
+            )
+            return False
+        return True
 
     def _cors_headers(self) -> None:
         origin = self.headers.get("Origin")
@@ -63,11 +182,20 @@ class SentinelHandler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
-    def _send_raw(self, body: bytes, content_type: str, status: int = 200) -> None:
+    def _send_raw(
+        self,
+        body: bytes,
+        content_type: str,
+        status: int = 200,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self._cors_headers()
         self.end_headers()
         self.wfile.write(body)
@@ -117,13 +245,76 @@ class SentinelHandler(BaseHTTPRequestHandler):
         self._send_json({"ok": True}, status=200)
 
     def _serve_static(self, rel_path: str) -> None:
-        clean = "index.html" if rel_path in ("", "/") else rel_path.lstrip("/")
-        target = (DASHBOARD_DIR / clean).resolve()
-        if not str(target).startswith(str(DASHBOARD_DIR.resolve())) or not target.is_file():
+        decoded = urllib.parse.unquote(rel_path)
+        if "\x00" in decoded or "\\" in decoded:
+            self._send_json({"error": "Not found"}, status=404)
+            return
+        clean = "index.html" if decoded in ("", "/") else decoded.lstrip("/")
+        dash_root = DASHBOARD_DIR.resolve()
+        target = (dash_root / clean).resolve()
+        if not target.is_relative_to(dash_root) or not target.is_file():
             self._send_json({"error": "Not found"}, status=404)
             return
         ctype = MIME_TYPES.get(target.suffix, "application/octet-stream")
         self._send_raw(target.read_bytes(), ctype, status=200)
+
+    def _dependency_health_snapshot(self, *, org_id: str | None = None) -> dict[str, Any]:
+        km = ENGINE.key_management_status()
+        mir_plugin = ROOT / "mirage-engine" / "libMirageCC.so"
+        ext_kms = km["provider_type"] in ("http-kms", "vault-transit")
+        with ENGINE._lock:
+            row_ver = ENGINE.conn.execute("SELECT COALESCE(MAX(kek_version), 1) FROM keystore").fetchone()
+            row_rot = ENGINE.conn.execute(
+                "SELECT rotation_id, status, target_version, rotated_records, total_records FROM kek_rotations ORDER BY started_at DESC LIMIT 1"
+            ).fetchone()
+        latest_rot = (
+            {
+                "rotation_id": row_rot[0],
+                "status": row_rot[1],
+                "target_version": row_rot[2],
+                "rotated_records": row_rot[3],
+                "total_records": row_rot[4],
+            }
+            if row_rot
+            else None
+        )
+        return {
+            "production_mode": AUTH.production_mode,
+            "simulated_local_mode": not AUTH.production_mode,
+            "components": {
+                "halflife_db": {
+                    "status": "healthy" if ENGINE._secure_delete_enabled else "degraded",
+                    "sqlite_secure_delete": ENGINE._secure_delete_enabled,
+                },
+                "key_management": {
+                    "status": "healthy" if (not AUTH.production_mode or ext_kms) else "misconfigured",
+                    "provider_type": km["provider_type"],
+                    "external_kms": ext_kms,
+                    "co_located_with_db": km["co_located_with_db"],
+                    "kek_resident_in_process": km["kek_resident_in_process"],
+                    "active_kek_version": int(row_ver[0]) if row_ver else 1,
+                    "latest_rotation": latest_rot,
+                    "simulated_unless_external_vault": not ext_kms,
+                },
+                "audit_checkpoints": {
+                    "status": "healthy" if km["checkpoints_independent"] else "degraded",
+                    "sink_type": km["checkpoint_sink_type"],
+                    "independent": km["checkpoints_independent"],
+                },
+                "oidc_auth": {
+                    "configured": AUTH.oidc_verifier is not None,
+                    "static_bearer_disabled": AUTH.production_mode,
+                },
+                "mirage_pass_plugin": {
+                    "available": mir_plugin.exists(),
+                    "path": "mirage-engine/libMirageCC.so",
+                },
+            },
+            "rate_limiter": {
+                "max_requests_per_minute": RATE_LIMITER.max_requests,
+            },
+            "operations": OPS_TRACKER.snapshot(org_id=org_id),
+        }
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlparse(self.path)
@@ -134,12 +325,25 @@ class SentinelHandler(BaseHTTPRequestHandler):
             self._serve_static(path)
             return
 
+        client_ip = self.client_address[0] if self.client_address else "unknown"
+        if not self._check_rate_limit(f"ip:{client_ip}"):
+            return
+
         if path == "/api/health":
-            self._send_json({"status": "ok", "version": "1.5.4", "auth_required": True})
+            self._send_json(
+                {
+                    "status": "ok",
+                    "version": "1.6.0",
+                    "auth_required": True,
+                    "production_mode": AUTH.production_mode,
+                    "oidc_configured": AUTH.oidc_verifier is not None,
+                }
+            )
             return
 
         principal = self._authenticate()
         if not principal:
+            OPS_TRACKER.record(op=f"GET {path}", org_id="unknown", actor="anonymous", status=401, detail="unauthorized")
             return
 
         try:
@@ -150,9 +354,16 @@ class SentinelHandler(BaseHTTPRequestHandler):
                         "org_id": principal.org_id,
                         "role": principal.role,
                         "auth_mode": principal.auth_mode,
+                        "production_mode": AUTH.production_mode,
                         "key_management": ENGINE.key_management_status(),
                     }
                 )
+            elif path == "/api/dependencies":
+                if not (principal.has_permission("audit:read") or principal.has_permission("records:list")):
+                    self._send_json({"error": "Insufficient permission", "code": "FORBIDDEN"}, status=403)
+                    return
+                org_filter = None if principal.role == "admin" else principal.org_id
+                self._send_json(self._dependency_health_snapshot(org_id=org_filter))
             elif path == "/api/policies":
                 if not self._require_perm(principal, "policies:list"):
                     return
@@ -201,8 +412,13 @@ class SentinelHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         path = urllib.parse.urlparse(self.path).path
+        client_ip = self.client_address[0] if self.client_address else "unknown"
+        if not self._check_rate_limit(f"ip:{client_ip}"):
+            return
+
         principal = self._authenticate()
         if not principal:
+            OPS_TRACKER.record(op=f"POST {path}", org_id="unknown", actor="anonymous", status=401, detail="unauthorized")
             return
 
         try:
@@ -211,11 +427,12 @@ class SentinelHandler(BaseHTTPRequestHandler):
 
             if path == "/api/users":
                 if not self._require_perm(principal, "users:manage"):
+                    OPS_TRACKER.record(op="POST /api/users", org_id=principal.org_id, actor=actor, status=403)
                     return
                 ttl_tok = body.get("ttl_seconds")
                 created = AUTH.create_user(
                     username=str(body.get("username", "")),
-                    org_id=str(body.get("org_id", "default")),
+                    org_id=_validate_safe_id(str(body.get("org_id", "default")), "org_id"),
                     role=str(body.get("role", "reader")),
                     ttl_seconds=int(ttl_tok) if ttl_tok is not None else None,
                 )
@@ -230,6 +447,7 @@ class SentinelHandler(BaseHTTPRequestHandler):
                         "expires_at": created["expires_at"],
                     },
                 )
+                OPS_TRACKER.record(op="POST /api/users", org_id=principal.org_id, actor=actor, status=201)
                 self._send_json({"user": created}, status=HTTPStatus.CREATED)
                 return
 
@@ -241,17 +459,20 @@ class SentinelHandler(BaseHTTPRequestHandler):
                     jti=body.get("jti"),
                 )
                 ENGINE.audit.append("TOKEN_REVOKED", None, actor, rev_res)
+                OPS_TRACKER.record(op="POST /api/users/revoke", org_id=principal.org_id, actor=actor, status=200)
                 self._send_json({"revoked": rev_res})
                 return
 
             if path == "/api/records":
                 if not self._require_perm(principal, "records:create"):
+                    OPS_TRACKER.record(op="POST /api/records", org_id=principal.org_id, actor=actor, status=403)
                     return
-                label = str(body.get("label", "untitled-record"))
-                policy_id = str(body.get("policy_id", "ephemeral-10s"))
+                label = _validate_safe_id(str(body.get("label", "untitled-record")), "label")
+                policy_id = _validate_safe_id(str(body.get("policy_id", "ephemeral-10s")), "policy_id")
                 ttl_override = body.get("ttl_override")
-                req_org = str(body.get("org_id", principal.org_id))
+                req_org = _validate_safe_id(str(body.get("org_id", principal.org_id)), "org_id")
                 if principal.role != "admin" and req_org != principal.org_id:
+                    OPS_TRACKER.record(op="POST /api/records", org_id=principal.org_id, actor=actor, status=403)
                     self._send_json({"error": "Cannot create record in another org", "code": "FORBIDDEN"}, status=403)
                     return
                 if "content_b64" in body:
@@ -266,6 +487,7 @@ class SentinelHandler(BaseHTTPRequestHandler):
                     actor=actor,
                     org_id=req_org,
                 )
+                OPS_TRACKER.record(op="POST /api/records", org_id=req_org, actor=actor, status=201, detail=rec["record_id"])
                 self._send_json({"record": rec}, status=HTTPStatus.CREATED)
                 return
 
@@ -274,32 +496,38 @@ class SentinelHandler(BaseHTTPRequestHandler):
                     return
                 org_filter = None if principal.role == "admin" else principal.org_id
                 erased = ENGINE.expire_due_records(actor=actor, org_id=org_filter)
+                OPS_TRACKER.record(op="POST /api/expire", org_id=principal.org_id, actor=actor, status=200)
                 self._send_json({"erased": erased, "count": len(erased), "org_id": org_filter or "all"})
                 return
 
             if path == "/api/recovery":
                 if not self._require_perm(principal, "recovery:audit"):
                     return
+                OPS_TRACKER.record(op="POST /api/recovery", org_id=principal.org_id, actor=actor, status=200)
                 self._send_json({"recovery": ENGINE.audit_crash_recovery(actor=actor)})
                 return
 
             if path == "/api/benchmarks/run":
                 if not self._require_perm(principal, "benchmarks:run"):
                     return
+                OPS_TRACKER.record(op="POST /api/benchmarks/run", org_id=principal.org_id, actor=actor, status=200)
                 self._send_json(run_full_suite(write_output=True))
                 return
 
             parts = [p for p in path.split("/") if p]
             if len(parts) == 4 and parts[0] == "api" and parts[1] == "records":
-                record_id, action = parts[2], parts[3]
+                record_id = _validate_safe_id(parts[2], "record_id")
+                action = parts[3]
                 rec = ENGINE.get_record(record_id)
                 if not self._check_org_access(principal, rec):
+                    OPS_TRACKER.record(op=f"POST /api/records/{action}", org_id=principal.org_id, actor=actor, status=403)
                     return
 
                 if action == "read":
                     if not self._require_perm(principal, "records:read"):
                         return
                     pt = ENGINE.read_record(record_id, actor=actor)
+                    OPS_TRACKER.record(op="POST /api/records/read", org_id=rec["org_id"], actor=actor, status=200, detail=record_id)
                     self._send_json(
                         {
                             "record_id": record_id,
@@ -313,6 +541,7 @@ class SentinelHandler(BaseHTTPRequestHandler):
                         return
                     hold = bool(body.get("hold", True))
                     updated = ENGINE.set_legal_hold(record_id, hold=hold, actor=actor)
+                    OPS_TRACKER.record(op="POST /api/records/hold", org_id=rec["org_id"], actor=actor, status=200, detail=record_id)
                     self._send_json({"record": updated})
                     return
                 if action == "destroy":
@@ -323,35 +552,57 @@ class SentinelHandler(BaseHTTPRequestHandler):
                         reason=str(body.get("reason", "manual_erasure")),
                         actor=actor,
                     )
+                    OPS_TRACKER.record(op="POST /api/records/destroy", org_id=rec["org_id"], actor=actor, status=200, detail=record_id)
                     self._send_json({"verification": res})
                     return
                 if action == "verify":
                     if not self._require_perm(principal, "records:verify"):
                         return
                     res = ENGINE.verify_deletion(record_id, actor=actor)
+                    OPS_TRACKER.record(op="POST /api/records/verify", org_id=rec["org_id"], actor=actor, status=200, detail=record_id)
                     self._send_json({"verification": res})
                     return
 
             self._send_json({"error": "Unknown API endpoint"}, status=404)
         except PayloadTooLargeError as exc:
-            self._send_json({"error": str(exc), "code": "PAYLOAD_TOO_LARGE"}, status=413)
+            OPS_TRACKER.record(op=f"POST {path}", org_id=principal.org_id, actor=principal.actor_id, status=413)
+            self._send_json({"error": redact_sensitive_text(str(exc)), "code": "PAYLOAD_TOO_LARGE"}, status=413)
         except RecordExpiredError as exc:
-            self._send_json({"error": str(exc), "code": "RECORD_EXPIRED"}, status=410)
+            OPS_TRACKER.record(op=f"POST {path}", org_id=principal.org_id, actor=principal.actor_id, status=410)
+            self._send_json({"error": redact_sensitive_text(str(exc)), "code": "RECORD_EXPIRED"}, status=410)
         except LegalHoldActiveError as exc:
-            self._send_json({"error": str(exc), "code": "LEGAL_HOLD_ACTIVE"}, status=409)
+            OPS_TRACKER.record(op=f"POST {path}", org_id=principal.org_id, actor=principal.actor_id, status=409)
+            self._send_json({"error": redact_sensitive_text(str(exc)), "code": "LEGAL_HOLD_ACTIVE"}, status=409)
+        except PermissionError as exc:
+            OPS_TRACKER.record(op=f"POST {path}", org_id=principal.org_id, actor=principal.actor_id, status=403)
+            self._send_json({"error": redact_sensitive_text(str(exc)), "code": "FORBIDDEN"}, status=403)
         except KeyError:
+            OPS_TRACKER.record(op=f"POST {path}", org_id=principal.org_id, actor=principal.actor_id, status=404)
             self._send_json({"error": "Resource not found"}, status=404)
         except (ValueError, json.JSONDecodeError) as exc:
-            self._send_json({"error": str(exc)}, status=400)
+            OPS_TRACKER.record(op=f"POST {path}", org_id=principal.org_id, actor=principal.actor_id, status=400)
+            self._send_json({"error": redact_sensitive_text(str(exc))}, status=400)
         except Exception:  # noqa: BLE001
+            OPS_TRACKER.record(op=f"POST {path}", org_id=principal.org_id, actor=principal.actor_id, status=500)
             self._send_json({"error": "Internal server error"}, status=500)
+
+
+def validate_startup_security_config(*, host: str, production_mode: bool) -> None:
+    """Ensure insecure development defaults cannot run silently when SENTINELCORE_PRODUCTION=1."""
+    if not production_mode:
+        return
+    if AUTH.oidc_verifier is None:
+        raise RuntimeError("SENTINELCORE_PRODUCTION=1 requires OIDC configuration (issuer, audience, and JWKS/HS256 key)")
+    if host not in ("127.0.0.1", "localhost", "::1") and os.environ.get("SENTINELCORE_TLS_TERMINATED") != "1":
+        raise RuntimeError("SENTINELCORE_PRODUCTION=1 forbids non-loopback HTTP without SENTINELCORE_TLS_TERMINATED=1")
 
 
 def main() -> None:
     host = os.environ.get("SENTINELCORE_HOST", "127.0.0.1")
     port = int(os.environ.get("SENTINELCORE_PORT", "8080"))
+    validate_startup_security_config(host=host, production_mode=AUTH.production_mode)
     server = ThreadingHTTPServer((host, port), SentinelHandler)
-    print(f"SentinelCore Control Center v1.5.4 listening on http://{host}:{port}")
+    print(f"SentinelCore Control Center v1.6.0 listening on http://{host}:{port}")
     if host not in ("127.0.0.1", "localhost", "::1") and os.environ.get("SENTINELCORE_TLS_TERMINATED") != "1":
         print("[Warning] Bound to non-loopback host without TLS termination flag; place behind deploy/Caddyfile.")
     if AUTH.bootstrap_admin_token:

@@ -1,4 +1,4 @@
-# SentinelCore v1.5.4 Production Deployment & Recovery Guide
+# SentinelCore v1.6.0 Production Deployment & Recovery Guide
 
 This guide documents production configuration for **HalfLifeFS**, **Control Center Auth**, and **MirageCC**. Always verify TLS termination, key custody boundaries, and backup/recovery procedures before deploying outside local development.
 
@@ -6,7 +6,8 @@ This guide documents production configuration for **HalfLifeFS**, **Control Cent
 
 ## 1. Managed HashiCorp Vault Transit (KEK Custody & Rotation)
 
-1. Enable Transit engine and create a **derived** AES-256-GCM96 key (required so HalfLifeFS binds `aad` via Vault `context`):
+1. Enable strict production enforcement (`SENTINELCORE_PRODUCTION=1`) alongside HTTPS Vault Transit / KMS (`SENTINELCORE_MASTER_KEY`, `.master.key`, and co-located checkpoints are refused in production mode). See [docs/operations-runbook.md](operations-runbook.md) for the full startup checklist and [docs/disaster-recovery.md](disaster-recovery.md) for RPO/RTO verification.
+2. Enable Transit engine and create a **derived** AES-256-GCM96 key (required so HalfLifeFS binds `aad` via Vault `context`):
    ```bash
    vault secrets enable transit
    vault write -f transit/keys/halflifefs-kek type=aes256-gcm96 derived=true

@@ -69,15 +69,25 @@ class HalfLifeEngine:
         strict_checkpoints: bool | None = None,
         key_provider: KeyProvider | None = None,
         previous_key_providers: dict[int, KeyProvider] | list[KeyProvider] | None = None,
+        production_mode: bool | None = None,
     ) -> None:
         self.base_dir = Path(base_dir)
         self.vault_dir = self.base_dir / "vault"
         self.vault_dir.mkdir(parents=True, exist_ok=True)
         self.db_path = self.base_dir / "halflife.db"
         self._lock = threading.RLock()
+        self.production_mode = (
+            production_mode if production_mode is not None else (os.environ.get("SENTINELCORE_PRODUCTION") == "1")
+        )
 
-        self.key_provider = key_provider or resolve_key_provider(self.base_dir, explicit_master_key=master_key)
+        self.key_provider = key_provider or resolve_key_provider(
+            self.base_dir, explicit_master_key=master_key, production_mode=self.production_mode
+        )
+        if self.production_mode and self.key_provider.info.co_located_with_db:
+            raise PermissionError("Production mode forbids co-located database master keys")
         self._kek = getattr(self.key_provider, "_master_key", None) and self.key_provider.kek or b""
+        if self.production_mode and self._kek:
+            raise PermissionError("Production mode requires non-exportable external KMS/Vault KEK custody")
         if isinstance(previous_key_providers, dict):
             self._previous_key_providers: dict[int, KeyProvider] = {int(k): v for k, v in previous_key_providers.items()}
         elif isinstance(previous_key_providers, list):
@@ -112,6 +122,8 @@ class HalfLifeEngine:
         )
         self.checkpoint_path = getattr(self.checkpoint_sink, "path", None)
         self._checkpoints_co_located = not self.checkpoint_sink.is_independent
+        if self.production_mode and self._checkpoints_co_located:
+            raise PermissionError("Production mode requires independent remote/WORM audit checkpoints")
         self.audit = AuditLedger(
             self.conn,
             signing_key=self.key_provider.audit_signing_key,
@@ -192,6 +204,8 @@ class HalfLifeEngine:
 
     def key_management_status(self) -> dict[str, Any]:
         return {
+            "production_mode": self.production_mode,
+            "kek_resident_in_process": bool(self._kek),
             "provider_type": self.key_provider.info.provider_type,
             "location": self.key_provider.info.location,
             "co_located_with_db": self.key_provider.info.co_located_with_db,

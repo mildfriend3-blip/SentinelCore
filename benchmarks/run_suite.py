@@ -134,7 +134,7 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
     )
 
     lines = [
-        "# SentinelCore v1.5.4 Reproducible Benchmark Report",
+        "# SentinelCore v1.6.0 Reproducible Benchmark Report",
         "",
         "Generated automatically by `python3 benchmarks/run_suite.py` with Ed25519 integrity manifest "
         "[benchmarks/latest_results.manifest.json](../benchmarks/latest_results.manifest.json) "

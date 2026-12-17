@@ -1,4 +1,4 @@
-# SentinelCore v1.5.4 Security Review: Authentication, Key Custody & Deployment
+# SentinelCore v1.6.0 Security Review: Authentication, Key Custody & Deployment
 
 This document reviews SentinelCore's security boundaries across authentication, cryptographic key custody, audit checkpoint durability, and deployment topology, distinguishing **verified controls** from **known operational gaps**.
 
@@ -6,7 +6,7 @@ This document reviews SentinelCore's security boundaries across authentication, 
 
 ## 1. Control Center Authentication, Authorization & Multi-Tenant Isolation
 
-- **Verified Controls:** Bearer token authentication (`AuthStore`), short-lived token expiration (`ttl_seconds`), strict stateless OIDC/JWT validation (`RS256`, RFC 7518 64-byte `R||S` -> DER `ES256`, and `HS256` with **mandatory** `issuer`/`audience`/`sub`/`exp`/`nbf`/`kid`/JWK `kty`+`alg`/`accepted_algs` policy checks, duplicate-`kid` & `>16KB` token rejection, live JWKS key rollover, explicit startup config rejection on incomplete env settings, and explicit `role_map`/`org_map` claim mapping), explicit user & JWT `jti` revocation (`POST /api/users/revoke`), spoofed header immunity (`X-Role`/`X-Org-Id`), RBAC roles, adversarial-tested cross-tenant `org_id` isolation (`test_api.py`), strict CORS allowlisting, and `413 Payload Too Large` limits.
+- **Verified Controls:** Bearer token authentication (`AuthStore`) with `production_mode=True` (`SENTINELCORE_PRODUCTION=1`) disabling static and bootstrap tokens, short-lived token expiration (`ttl_seconds`), strict stateless OIDC/JWT validation (`RS256`, RFC 7518 64-byte `R||S` -> DER `ES256`, and `HS256` with SSRF/redirect/256KB-capped `validate_jwks_url()`, **mandatory** `issuer`/`audience`/`sub`/`exp`/`nbf`/`kid`/JWK `kty`+`alg`/`accepted_algs` policy checks, duplicate-`kid` & `>16KB` token rejection, live JWKS key rollover, and explicit `role_map`/`org_map` claim mapping), `SlidingWindowRateLimiter` (`429 RATE_LIMITED`), `redact_sensitive_text()`, `.is_relative_to()` static path traversal guard, explicit user & JWT `jti` revocation (`POST /api/users/revoke`), spoofed header immunity (`X-Role`/`X-Org-Id`), RBAC roles, adversarial-tested cross-tenant `org_id` isolation (`test_api.py`), strict CORS allowlisting, and `413 Payload Too Large` limits.
 - **Remaining Operational Gaps:** Configure your production OIDC IdP & short TTLs via [docs/production-deployment.md](production-deployment.md); terminate TLS in front of `backend/server.py` with `deploy/Caddyfile`.
 
 ---
@@ -32,7 +32,7 @@ This document reviews SentinelCore's security boundaries across authentication, 
 - **Crash-Safe Outbox Reconciliation:** Audit events write to `audit_events` and `checkpoint_outbox` inside one SQLite transaction before external shipping (`FileCheckpointSink` or `RemoteAppendCheckpointSink`), verified under real child `os._exit(137)` crash-injection (`test_crash_subprocess.py`).
 - **Cross-Process File Durability:** `FileCheckpointSink` coordinates parallel OS writers with `fcntl.flock`, calls `os.fsync()` on both files and parent directories, and raises `DirectorySyncError` explicitly on sync failure (`test_halflife.py`).
 - **SQLite WAL Remote Reference Server & Hot Backup/Restore:** `IdempotentCheckpointStore` (`WAL`, `synchronous = FULL`) enforces constant-time `hmac.compare_digest` Bearer auth (`401`), `413` payload limits, `Idempotency-Key` deduplication (`200`), hash-conflict rejection (`409`), online `sqlite3.Connection.backup()` (`POST /checkpoints/backup`) with SHA-256 checksum verification, HTTP `503` recovery convergence (`test_remote_resilience.py`), and `8`-thread / `6`-process concurrency stress (`test_stress_concurrency.py`).
-- **Disaster-Recovery Drill:** Executed automatically by `scripts/backup_restore_drill.py`.
+- **Disaster-Recovery Drill:** Executed automatically by `scripts/backup_restore_drill.py` (`RPO=0` committed events, `RTO<=10s` measured recovery, corrupted backup rejection, and pre-erasure snapshot scope boundary; see [docs/disaster-recovery.md](disaster-recovery.md)).
 
 ### Explicit Boundaries
 - **Local Checkpoints Are Not WORM:** `fcntl.flock` prevents concurrent write races; a root/host attacker with filesystem write access can still alter local files.

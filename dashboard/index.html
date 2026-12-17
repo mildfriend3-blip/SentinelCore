@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SentinelCore v1.5.4 — Control Center</title>
+  <title>SentinelCore v1.6.0 — Control Center</title>
   <style>
     :root {
       --bg: #0b101b;
@@ -104,7 +104,7 @@
     <div class="brand">
       <div class="shield">SC</div>
       <div>
-        <div style="font-weight:700;font-size:17px;">SentinelCore Control Center <span class="badge">v1.5.4</span></div>
+        <div style="font-weight:700;font-size:17px;">SentinelCore Control Center <span class="badge">v1.6.0</span></div>
         <div style="font-size:12px;color:var(--muted);">HalfLifeFS Cryptographic Retention + MirageCC Compiler Resilience</div>
       </div>
     </div>
@@ -142,9 +142,20 @@
         <div id="kpiMirage" class="kpi-val">--</div>
       </div>
       <div class="card">
-        <div class="kpi-label">Key Provider / Secure Delete</div>
-        <div id="kpiKeyProv" class="kpi-val" style="font-size:16px;">--</div>
+        <div class="kpi-label">Key Provider / Rotation</div>
+        <div id="kpiKeyProv" class="kpi-val" style="font-size:15px;">--</div>
       </div>
+    </section>
+
+    <section class="card" id="healthPanel">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+        <h2 style="margin:0;">System Health, Dependencies, Key Rotation &amp; Operations</h2>
+        <span id="envSimBadge" class="badge warn">Checking deployment boundary...</span>
+      </div>
+      <div id="dependencyGrid" class="grid-4" style="gap:10px;font-size:12px;">
+        <div style="color:var(--muted);">Loading dependency telemetry...</div>
+      </div>
+      <div id="opsSummary" class="mono" style="margin-top:10px;color:var(--muted);"></div>
     </section>
 
     <section class="grid-2">
@@ -211,7 +222,13 @@
     </section>
 
     <section class="card">
-      <h2>Protected Records &amp; Erasure Verification</h2>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+        <h2 style="margin:0;">Protected Records &amp; Erasure Verification</h2>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <label for="tenantFilter" style="margin:0;">Tenant Filter:</label>
+          <input id="tenantFilter" placeholder="all orgs" oninput="applyTenantFilter()" style="width:150px;margin:0;padding:5px 8px;font-size:12px;" />
+        </div>
+      </div>
       <div style="overflow-x:auto;">
         <table>
           <thead>
@@ -253,11 +270,37 @@
         </table>
       </div>
     </section>
+    <section class="card">
+      <h2>Reproduce &amp; Verify Independently</h2>
+      <div class="output-box" style="max-height:none;">./scripts/reproduce.sh          # Build libMirageCC.so, run HalfLifeFS + API + formal Z3 + paired N=30 suite + Ed25519 sign
+./scripts/backup_restore_drill.py  # Measure RTO/RPO recovery, corrupted backup rejection & snapshot erasure boundaries
+./scripts/verify_release.sh     # Verify Ed25519 manifest, doc sync & GitHub OIDC Sigstore attestations</div>
+    </section>
   </main>
 
   <script>
     let apiMode = false;
+    let cachedRecords = [];
+    let cachedAudit = [];
+    let cachedChain = null;
     const demoState = { records: [], audit: [], benchmarks: null };
+
+    function esc(v) {
+      return String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    }
+    function applyTenantFilter() {
+      renderTables(cachedRecords, cachedAudit, cachedChain);
+    }
+    async function formatApiResponse(r) {
+      const txt = await r.text();
+      try {
+        const parsed = JSON.parse(txt);
+        if (!r.ok) return { http_status: r.status, error: parsed.error || "Request failed", code: parsed.code || "ERROR" };
+        return parsed;
+      } catch (_) {
+        return { http_status: r.status, raw: txt };
+      }
+    }
 
     function getToken() { return sessionStorage.getItem("sc_token") || ""; }
     function saveToken() {
@@ -339,7 +382,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ label, org_id, policy_id, content }),
         });
-        logConsole(await r.json());
+        logConsole(await formatApiResponse(r));
         await refreshAll();
         return;
       }
@@ -400,13 +443,24 @@
       renderDemo();
     }
 
+    async function verifyRec(id) {
+      if (apiMode) {
+        const r = await apiFetch(`/api/records/${id}/verify`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        logConsole(await formatApiResponse(r));
+        await refreshAll();
+        return;
+      }
+      const rec = demoState.records.find(x => x.record_id === id);
+      if (!rec) return;
+      logConsole({ verification: { record_id: id, erased: rec.status === "ERASED", key_present: Boolean(rec._key), mode: "browser-demo" } });
+    }
     async function toggleHold(id, hold) {
       if (apiMode) {
         const r = await apiFetch(`/api/records/${id}/hold`, {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ hold }),
         });
-        logConsole(await r.json());
+        logConsole(await formatApiResponse(r));
         await refreshAll();
         return;
       }
@@ -524,7 +578,36 @@
           ${strippedLine}
           ${reLine}
         </div>` : "";
-      el.innerHTML = deobfBanner + data.mirage.samples.map(s => {
+      const prov = data.provenance || {};
+      const provBanner = `
+        <div style="background:#0d1526;padding:10px 12px;border-radius:8px;border:1px solid var(--border);font-size:12px;">
+          <strong>Benchmark Provenance &amp; Paired Experimental Controls:</strong>
+          Commit <code>${esc((prov.git_commit || "unknown").slice(0, 7))}</code> |
+          Env: <code>${esc(prov.os || "?")} / ${esc(prov.machine || "?")} (${esc(prov.cpu_model || "?")})</code> |
+          Compiler: <code>${esc(prov.clang_version || "?")}</code> |
+          CI Run: <code>${esc(prov.ci_run_id ?? "local-snapshot")}</code>
+        </div>`;
+      const wlFull = data.mirage?.realistic_workloads?.full || [];
+      const wlBal = data.mirage?.realistic_workloads?.balanced || [];
+      const wlBalMap = {};
+      for (const w of wlBal) wlBalMap[w.sample] = w;
+      const wlComp = wlFull.length ? `
+        <div style="background:#0d1526;padding:10px 12px;border-radius:8px;border:1px solid var(--border);font-size:12px;">
+          <strong>Full vs Balanced Workload Overhead Comparison (Paired 95% CI):</strong>
+          ${wlFull.map(wf => {
+            const wb = wlBalMap[wf.sample] || {};
+            const ci = wb.paired_timing_stats?.paired_ci95_pct;
+            const ciStr = ci ? `[${ci[0]}%, ${ci[1]}%]` : "N/A";
+            const status = wb.measurement_status || "pass";
+            const wBar = Math.min(100, Math.max(4, Math.abs(wf.execution_time_overhead_pct || 0)));
+            const bBar = Math.min(100, Math.max(2, Math.abs(wb.execution_time_overhead_pct || 0)));
+            return `<div style="margin-top:6px;"><code>${esc(wf.sample)}</code> — Full: <code>+${wf.execution_time_overhead_pct}%</code> vs Balanced: <code>${wb.execution_time_overhead_pct}%</code> (Paired CI <code>${esc(ciStr)}</code>, status <code>${esc(status)}</code>)
+              <div class="bar-wrap"><div class="bar-fill" style="width:${wBar}%;opacity:0.45;"></div></div>
+              <div class="bar-wrap" style="margin-top:2px;"><div class="bar-fill" style="width:${bBar}%;"></div></div>
+            </div>`;
+          }).join("")}
+        </div>` : "";
+      el.innerHTML = provBanner + wlComp + deobfBanner + data.mirage.samples.map(s => {
         const before = s.ir_metrics?.before?.instructions ?? 0;
         const after = s.ir_metrics?.after?.instructions ?? 0;
         const ratio = after ? Math.min(100, Math.round((after / Math.max(before * 2, after)) * 100)) : 50;
@@ -559,9 +642,47 @@
       }).join("");
     }
 
+    function renderHealthPanel(deps) {
+      const badge = document.getElementById("envSimBadge");
+      const grid = document.getElementById("dependencyGrid");
+      const opsEl = document.getElementById("opsSummary");
+      if (!deps) {
+        badge.textContent = "Static Browser Preview (Simulated WebCrypto — Not Production Backend)";
+        badge.className = "badge warn";
+        grid.innerHTML = `
+          <div style="background:var(--panel-2);padding:10px;border-radius:8px;border:1px solid var(--border);"><strong>API / DB</strong><br/><code>browser-demo (offline)</code></div>
+          <div style="background:var(--panel-2);padding:10px;border-radius:8px;border:1px solid var(--border);"><strong>KMS / Rotation</strong><br/><code>ephemeral WebCrypto (simulated)</code></div>
+          <div style="background:var(--panel-2);padding:10px;border-radius:8px;border:1px solid var(--border);"><strong>Checkpoints</strong><br/><code>in-memory browser log</code></div>
+          <div style="background:var(--panel-2);padding:10px;border-radius:8px;border:1px solid var(--border);"><strong>MirageCC Artifacts</strong><br/><code>./benchmarks.json snapshot</code></div>`;
+        opsEl.textContent = "Operations tracker requires live backend server.";
+        return;
+      }
+      const c = deps.components || {};
+      const km = c.key_management || {};
+      const cp = c.audit_checkpoints || {};
+      const rot = km.latest_rotation ? `${km.latest_rotation.status} v${km.latest_rotation.target_version}` : `v${km.active_kek_version || 1} active`;
+      badge.textContent = deps.production_mode && !km.simulated_unless_external_vault
+        ? "Production Mode (External KMS Active)"
+        : "Simulated / Local Dev Custody (Not Live Production Cloud)";
+      badge.className = deps.production_mode && !km.simulated_unless_external_vault ? "badge ok" : "badge warn";
+      grid.innerHTML = `
+        <div style="background:var(--panel-2);padding:10px;border-radius:8px;border:1px solid var(--border);"><strong>HalfLife DB</strong><br/><code>${esc(c.halflife_db?.status)}</code> (secure_delete=${esc(c.halflife_db?.sqlite_secure_delete)})</div>
+        <div style="background:var(--panel-2);padding:10px;border-radius:8px;border:1px solid var(--border);"><strong>KMS &amp; Rotation</strong><br/><code>${esc(km.provider_type)}</code> | KEK: <code>${esc(rot)}</code></div>
+        <div style="background:var(--panel-2);padding:10px;border-radius:8px;border:1px solid var(--border);"><strong>Checkpoints</strong><br/><code>${esc(cp.sink_type)}</code> (indep=${esc(cp.independent)})</div>
+        <div style="background:var(--panel-2);padding:10px;border-radius:8px;border:1px solid var(--border);"><strong>Auth &amp; MirageCC</strong><br/><code>oidc=${esc(c.oidc_auth?.configured)}</code> | plugin=<code>${esc(c.mirage_pass_plugin?.available)}</code></div>`;
+      const ops = deps.operations || {};
+      const recentTxt = (ops.recent || []).slice(0, 4).map(o => `${o.op}:${o.status}`).join(" | ");
+      opsEl.textContent = `Ops Succeeded=${ops.succeeded ?? 0}, Failed=${ops.failed ?? 0}, RateLimit=${deps.rate_limiter?.max_requests_per_minute ?? "?"}/min${recentTxt ? " — Recent: " + recentTxt : ""}`;
+    }
+
     function renderTables(records, auditEvents, chain) {
-      const active = records.filter(r => r.status === "ACTIVE").length;
-      const erased = records.filter(r => r.status === "ERASED").length;
+      cachedRecords = records;
+      cachedAudit = auditEvents;
+      cachedChain = chain;
+      const orgFilterVal = (document.getElementById("tenantFilter")?.value || "").trim().toLowerCase();
+      const filteredRecs = orgFilterVal ? records.filter(r => (r.org_id || "default").toLowerCase().includes(orgFilterVal)) : records;
+      const active = filteredRecs.filter(r => r.status === "ACTIVE").length;
+      const erased = filteredRecs.filter(r => r.status === "ERASED").length;
       document.getElementById("kpiActive").textContent = active;
       document.getElementById("kpiErased").textContent = erased;
 
@@ -571,37 +692,40 @@
       cb.className = chain?.valid ? "badge ok" : "badge warn";
 
       const rb = document.getElementById("recordsBody");
-      rb.innerHTML = records.length ? records.map(r => `
+      rb.innerHTML = filteredRecs.length ? filteredRecs.map(r => `
         <tr>
-          <td><code>${r.record_id}</code></td>
-          <td><code>${r.org_id || "default"}</code></td>
-          <td>${r.label} ${r.legal_hold ? '<span class="badge warn">HOLD</span>' : ""}</td>
-          <td><code>${r.policy_id}</code></td>
-          <td><span class="status-pill status-${r.status}">${r.status}</span></td>
+          <td><code>${esc(r.record_id)}</code></td>
+          <td><code>${esc(r.org_id || "default")}</code></td>
+          <td>${esc(r.label)} ${r.legal_hold ? '<span class="badge warn">HOLD</span>' : ""}</td>
+          <td><code>${esc(r.policy_id)}</code></td>
+          <td><span class="status-pill status-${esc(r.status)}">${esc(r.status)}</span></td>
           <td><code>${Math.max(0, Math.round(r.ttl_remaining_seconds ?? Math.max(0, r.expires_at - Date.now()/1000)))}s</code></td>
-          <td><code>${(r.ciphertext_sha256 || "").slice(0, 16)}...</code></td>
+          <td><code>${esc((r.ciphertext_sha256 || "").slice(0, 16))}...</code></td>
           <td>
             <div class="btn-row">
-              <button onclick="readRec('${r.record_id}')">Read</button>
-              <button onclick="toggleHold('${r.record_id}', ${!r.legal_hold})">${r.legal_hold ? "Unhold" : "Hold"}</button>
-              <button class="danger" onclick="destroyRec('${r.record_id}')">Erase Key</button>
+              <button onclick="readRec('${esc(r.record_id)}')">Read</button>
+              <button onclick="verifyRec('${esc(r.record_id)}')">Verify</button>
+              <button onclick="toggleHold('${esc(r.record_id)}', ${!r.legal_hold})">${r.legal_hold ? "Unhold" : "Hold"}</button>
+              <button class="danger" onclick="destroyRec('${esc(r.record_id)}')">Erase Key</button>
             </div>
           </td>
-        </tr>`).join("") : '<tr><td colspan="8" style="color:var(--muted);">No records yet.</td></tr>';
+        </tr>`).join("") : '<tr><td colspan="8" style="color:var(--muted);">No matching records.</td></tr>';
 
+      const filteredAud = orgFilterVal ? auditEvents.filter(e => (e.org_id || "default").toLowerCase().includes(orgFilterVal)) : auditEvents;
       const ab = document.getElementById("auditBody");
-      ab.innerHTML = auditEvents.length ? auditEvents.map(e => `
+      ab.innerHTML = filteredAud.length ? filteredAud.map(e => `
         <tr>
-          <td><code>${e.seq}</code></td>
-          <td><code>${e.timestamp}</code></td>
-          <td><strong>${e.event_type}</strong></td>
-          <td><code>${e.record_id || "-"}</code></td>
-          <td><code>${e.actor}</code></td>
-          <td><code>${(e.entry_hash || "").slice(0, 20)}...</code></td>
+          <td><code>${esc(e.seq)}</code></td>
+          <td><code>${esc(e.timestamp)}</code></td>
+          <td><strong>${esc(e.event_type)}</strong></td>
+          <td><code>${esc(e.record_id || "-")}</code></td>
+          <td><code>${esc(e.actor)}</code></td>
+          <td><code>${esc((e.entry_hash || "").slice(0, 20))}...</code></td>
         </tr>`).join("") : '<tr><td colspan="6" style="color:var(--muted);">No audit events yet.</td></tr>';
     }
 
     function renderDemo() {
+      renderHealthPanel(null);
       renderTables(demoState.records, demoState.audit, { valid: true, checked_events: demoState.audit.length, hmac_verified: false });
       if (demoState.benchmarks) renderBenchmarks(demoState.benchmarks);
     }
@@ -611,18 +735,21 @@
       const whoRes = await apiFetch("/api/whoami");
       if (!whoRes.ok) {
         document.getElementById("whoBadge").textContent = "Identity: Unauthenticated";
-        logConsole("Enter your Bearer token above to access Control Center APIs.");
+        renderHealthPanel(null);
+        logConsole("Enter your Bearer/OIDC token above to access Control Center APIs.");
         return;
       }
       const who = await whoRes.json();
       document.getElementById("whoBadge").textContent = `${who.username}@${who.org_id} (${who.role})`;
-      document.getElementById("kpiKeyProv").textContent = `${who.key_management.provider_type} / secure_del=${who.key_management.sqlite_secure_delete}`;
+      document.getElementById("kpiKeyProv").textContent = `${who.key_management.provider_type} (prod=${who.production_mode})`;
 
-      const [recs, aud, bench] = await Promise.all([
+      const [recs, aud, bench, deps] = await Promise.all([
         apiFetch("/api/records").then(r => r.json()),
         apiFetch("/api/audit").then(r => r.ok ? r.json() : { events: [], chain: { valid: true, checked_events: 0 } }),
         apiFetch("/api/benchmarks").then(r => r.json()),
+        apiFetch("/api/dependencies").then(r => r.ok ? r.json() : null),
       ]);
+      renderHealthPanel(deps);
       renderTables(recs.records || [], aud.events || [], aud.chain);
       renderBenchmarks(bench);
 

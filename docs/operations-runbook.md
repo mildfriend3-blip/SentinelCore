@@ -1,0 +1,34 @@
+# SentinelCore Operations Runbook (`v1.6.0`)
+
+## 1. Strict Production Startup Checklist (`SENTINELCORE_PRODUCTION=1`)
+
+Before exposing `backend/server.py` outside loopback development:
+
+1. **Production Mode & KMS Custody:**
+   - Set `SENTINELCORE_PRODUCTION=1`.
+   - Configure `VAULT_ADDR` (`https://...`) or `SENTINELCORE_KMS_URL` (`https://...`) plus `SENTINELCORE_KMS_CA`.
+   - Unset `SENTINELCORE_MASTER_KEY` and `SENTINELCORE_KEY_PATH` (forbidden in production mode by `resolve_key_provider()`).
+2. **External Immutable Audit Sink:**
+   - Configure remote TLS checkpointing or AWS S3 Object Lock (`S3ObjectLockCheckpointSink`, `COMPLIANCE` mode, `require_tls=True`). Co-located local checkpoint paths are rejected when `SENTINELCORE_PRODUCTION=1`.
+3. **OIDC Authentication & TLS Proxy:**
+   - Set `SENTINELCORE_OIDC_ISSUER`, `SENTINELCORE_OIDC_AUDIENCE`, `SENTINELCORE_OIDC_ALLOWED_ALGS` (default `ES256,RS256`), and HTTPS `SENTINELCORE_OIDC_JWKS_URL`.
+   - Note: `validate_jwks_url()` blocks private/link-local SSRF targets, non-HTTPS schemes (outside loopback tests), HTTP redirects (`_NoRedirectHandler`), and `>256KB` JWKS payloads (`MAX_JWKS_BYTES = 262144`).
+   - Place `deploy/Caddyfile` (or Envoy/NGINX) in front of `backend/server.py` and set `SENTINELCORE_TLS_TERMINATED=1` when binding non-loopback interfaces.
+
+## 2. Health, Dependency & Operations Endpoints
+
+- `GET /api/health` — Returns service version (`1.6.0`), status, and runtime checks.
+- `GET /api/dependencies` — Reports storage/KMS readiness (`production_mode`, `kek_resident_in_process`, active KEK version, latest rotation status, checkpoint sink state).
+- `GET /api/operations` — Returns recent `OperationTracker` telemetry without leaking bearer tokens, Vault tokens, or PEM keys (`redact_sensitive_text()`).
+
+## 3. Rate Limiting & Token Revocation
+
+- Control Center enforces sliding-window per-client rate limiting (`SlidingWindowRateLimiter`), returning HTTP `429` (`RATE_LIMITED`) with `Retry-After`.
+- Emergency credential invalidation: revoke static/issued users or JWT `jti` claims via `POST /api/users/revoke`, or revoke wrapping keys at HashiCorp Vault / external KMS (`/v1/revoke`).
+
+## 4. Incident Playbook
+
+1. **Suspected Token Compromise:** Call `POST /api/users/revoke` for affected username/`jti`; verify rejection (`401`) on subsequent API requests; rotate IdP signing key (`kid`) in Vault/IdP JWKS.
+2. **KEK Compromise / Scheduled Rotation:** Invoke `HalfLifeEngine.rotate_kek()`; inspect `/api/dependencies` (`latest_rotation`); run `verify_chain()` to confirm zero broken links.
+3. **Database Corruption / Node Loss:** Halt writers, restore latest verified hot backup with SHA-256 verification (`IdempotentCheckpointStore.restore_from()`), run `resync_missing_checkpoints()`, run `verify_chain()`, and check `scripts/backup_restore_drill.py`.
+4. **Release Supply-Chain Failure:** `python3 scripts/security_scan.py` and `python3 scripts/test_supply_chain_gate.py` diagnose workflow SHA pinning issues, AST SAST patterns, secret matches, or stale/invalid `sbom.cdx.json` (`python3 scripts/generate_sbom.py`).

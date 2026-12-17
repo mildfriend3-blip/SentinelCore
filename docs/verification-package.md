@@ -1,4 +1,4 @@
-# SentinelCore v1.5.4 — Independent Verification Package
+# SentinelCore v1.6.0 — Independent Verification Package
 
 This document is the single entry point for an external engineer or security reviewer evaluating **SentinelCore** independently, separating **automated, reproducible CI/local evidence** from **external prerequisites still required before production sign-off**.
 
@@ -28,17 +28,20 @@ To verify CI-built artifacts directly against GitHub's OIDC Sigstore transparenc
 
 ```bash
 gh run download --repo mildfriend3-blip/SentinelCore --name sentinelcore-signed-benchmarks -D /tmp/sc-ci
+gh run download --repo mildfriend3-blip/SentinelCore --name sentinelcore-sbom -D /tmp/sc-ci
 gh attestation verify /tmp/sc-ci/benchmarks/latest_results.json --repo mildfriend3-blip/SentinelCore
 gh attestation verify /tmp/sc-ci/docs/benchmark-report.md --repo mildfriend3-blip/SentinelCore
+gh attestation verify /tmp/sc-ci/sbom.cdx.json --repo mildfriend3-blip/SentinelCore
 python3 benchmarks/check_regressions.py --results /tmp/sc-ci/benchmarks/latest_results.json
+python3 scripts/security_scan.py
 ```
 
 ---
 
 ## 2. Architecture, Threat Model & Explicit Proof Boundaries
 
-- **System Architecture & Data Flows:** See [docs/architecture.md](architecture.md) (Mermaid topology connecting **HalfLifeFS**, **MirageCC**, **Control Center REST API**, **HashiCorp Vault Transit KMS**, and **S3 Object Lock**).
-- **Threat Model & Trust Boundaries:** See [docs/threat-model.md](threat-model.md) for protected assets, trust boundaries, adversary classes, and mitigations.
+- **System Architecture & Data Flows:** See [docs/architecture.md](architecture.md) (System Topology, Cryptographic Data Flow, and Trust-Boundary Mermaid diagrams) and [docs/crypto-design.md](crypto-design.md).
+- **Threat Model & Consolidated Limitations:** See [docs/threat-model.md](threat-model.md), [docs/erasure-guarantees.md](erasure-guarantees.md), [docs/formal-verification.md](formal-verification.md), and [docs/limitations.md](limitations.md).
 - **Explicit Technical & Cryptographic Limitations (What SentinelCore Does NOT Claim):**
   1. **No claim of "unbreakable obfuscation":** MirageCC is an experimental LLVM transformation research pass. Constant blinding blocks static literal scanning, yet 2-share masked constants remain symbolically recoverable once an analyst inspects live shares in memory or SMT (`Z3`).
   2. **Formal validator scope boundary:** `mirage-engine/tests/test_llvm_formal_translation.py` + `Z3` proves Alive2-style IR refinement **only** on its supported **loop-free integer LLVM IR subset**. Arbitrary C/C++ or LLVM programs with loops, pointer aliasing, floating point, or external calls are outside that formal proof boundary.

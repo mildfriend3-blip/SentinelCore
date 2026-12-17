@@ -74,13 +74,13 @@ class KeyProvider:
         return decrypt_bytes(self.kek, wrap_nonce, wrapped_dek, aad=aad)
 
 
-def resolve_key_provider(base_dir: Path, explicit_master_key: bytes | None = None) -> KeyProvider:
-    """Resolve KEK from explicit param, SENTINELCORE_KMS_URL, SENTINELCORE_MASTER_KEY, SENTINELCORE_KEY_PATH, or local dev file."""
-    if explicit_master_key is not None:
-        return KeyProvider(
-            explicit_master_key,
-            KeyProviderInfo("explicit-memory", "in-memory", co_located_with_db=False),
-        )
+def resolve_key_provider(
+    base_dir: Path,
+    explicit_master_key: bytes | None = None,
+    production_mode: bool | None = None,
+) -> KeyProvider:
+    """Resolve KEK from Vault Transit, TLS KMS, or (dev-only) env/file/local fallback."""
+    is_prod = production_mode if production_mode is not None else (os.environ.get("SENTINELCORE_PRODUCTION") == "1")
 
     vault_addr = os.environ.get("SENTINELCORE_VAULT_ADDR") or os.environ.get("VAULT_ADDR")
     vault_token = os.environ.get("SENTINELCORE_VAULT_TOKEN") or os.environ.get("VAULT_TOKEN")
@@ -110,7 +110,18 @@ def resolve_key_provider(base_dir: Path, explicit_master_key: bytes | None = Non
             ca_file=os.environ.get("SENTINELCORE_KMS_CA"),
             client_cert=os.environ.get("SENTINELCORE_KMS_CLIENT_CERT"),
             client_key=os.environ.get("SENTINELCORE_KMS_CLIENT_KEY"),
-            require_tls=os.environ.get("SENTINELCORE_REQUIRE_TLS") == "1",
+            require_tls=is_prod or (os.environ.get("SENTINELCORE_REQUIRE_TLS") == "1"),
+        )
+
+    if is_prod:
+        raise PermissionError(
+            "SENTINELCORE_PRODUCTION=1 disables local/env master-key fallbacks; configure external Vault Transit or TLS KMS."
+        )
+
+    if explicit_master_key is not None:
+        return KeyProvider(
+            explicit_master_key,
+            KeyProviderInfo("explicit-memory", "in-memory", co_located_with_db=False),
         )
 
     env_key = os.environ.get("SENTINELCORE_MASTER_KEY")

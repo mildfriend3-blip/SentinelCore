@@ -115,9 +115,19 @@ public:
         return nullptr;
       if (const Function *Direct = CB->getCalledFunction())
         return Direct;
-      if (const Value *CalleeOp = CB->getCalledOperand()) {
-        if (const Function *Stripped = dyn_cast<Function>(CalleeOp->stripPointerCasts()))
+      const Value *CalleeOp = CB->getCalledOperand();
+      std::set<const GlobalAlias *> SeenAliases;
+      while (CalleeOp) {
+        CalleeOp = CalleeOp->stripPointerCasts();
+        if (const Function *Stripped = dyn_cast<Function>(CalleeOp))
           return Stripped;
+        if (const auto *GA = dyn_cast<GlobalAlias>(CalleeOp)) {
+          if (!SeenAliases.insert(GA).second)
+            break;
+          CalleeOp = GA->getAliasee();
+          continue;
+        }
+        break;
       }
       return nullptr;
     };

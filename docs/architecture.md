@@ -1,35 +1,48 @@
-# SentinelCore v1.5 Architecture
+# SentinelCore v1.6.0 Architecture
 
-SentinelCore pairs a cryptographic data-retention engine with an experimental LLVM code-transformation research platform behind a multi-tenant, RBAC-authenticated control plane:
+SentinelCore pairs a cryptographic data-retention and tamper-evident audit platform (**HalfLifeFS**) with an experimental LLVM code-transformation research platform (**MirageCC**) behind a multi-tenant, RBAC/OIDC-authenticated **Control Center**:
 
-```
-                   +---------------------------------------+
-                   |     SentinelCore Control Center       |
-                   |  Bearer Auth / RBAC / Tenant Isolation |
-                   +-------------------+-------------------+
-                                       |
-                 +---------------------+---------------------+
-                 |                                           |
-                 v                                           v
-+---------------------------------+     +---------------------------------+
-|         HalfLifeFS Engine       |     |         MirageCC Engine         |
-|  - AES-256-GCM per-record DEKs  |     |  - LLVM 21 New Pass Manager     |
-|  - Persistent KeyProvider       |     |  - MBA rewrites (add/sub/xor)   |
-|  - SQLite WAL + secure_delete   |     |  - Algebraic opaque predicates  |
-|  - explicit fsync_dir + flock     |     |  - LoopInfo + decoy CFG diamond |
-+---------------------------------+     +---------------------------------+
+## 1. System Topology
+
+```mermaid
+flowchart TB
+    Client["Admin / Tenant Client / Browser"] -->|"HTTPS (Caddy TLS Proxy)"| Auth["Control Center Auth & RBAC (backend/server.py)"]
+    Auth -->|"Rate Limiter / SSRF JWKS Guard / Redaction"| Ops["OperationTracker (/api/health, /api/dependencies, /api/operations)"]
+    Auth -->|"Authenticated Tenant Calls (org_id)"| HL["HalfLifeFS Engine (halflife-engine/)"]
+    Auth -->|"Benchmark & Analysis API"| MC["MirageCC Engine (mirage-engine/)"]
+    HL -->|"AES-256-GCM DEK Wrap / Rewrap"| KMS["HashiCorp Vault Transit / HTTPS KMS"]
+    HL -->|"SHA-256 Chain + Outbox"| WORM["AWS S3 Object Lock (COMPLIANCE) / Remote WORM"]
+    MC -->|"Opt Pipeline + ABI Checks"| Z3["Alive2-Style Z3 Validator & Radare2 Cross-Check"]
 ```
 
-## 1. HalfLifeFS (`halflife-engine/`)
-- **Encryption & Key Management**: Every record gets a random 256-bit DEK wrapped via `KeyProvider` (`VaultTransitKeyProvider` via `VAULT_ADDR`/`SENTINELCORE_VAULT_ADDR`, TLS-enforced `HttpKmsKeyProvider` via `SENTINELCORE_KMS_URL`, `SENTINELCORE_MASTER_KEY` / HKDF subkeys, or file). Non-loopback endpoints refuse plain `http://` unless explicitly overridden, and self-signed/private CAs are pinned via `ca_file`/`SENTINELCORE_KMS_CA`. Metadata (`record_id`, `policy_id`) is bound via AES-256-GCM AAD.
-- **Cryptographic Erasure**: Destroying a record scrubs `wrap_nonce` and `wrapped_dek` under `PRAGMA secure_delete = ON`, then `verify_deletion()` asserts keystore scrubbing, KEK unwrap failure (`InvalidTag`), and `secure_delete`.
-- **Audit Ledger & Checkpoints**: Events are SHA-256 hash-chained, HMAC-SHA256 signed, and anchored via idempotent `(seq, entry_hash)` `CheckpointSink` (`FileCheckpointSink` with `fcntl.flock` + `os.fsync()` + `DirectorySyncError`, **AWS SigV4 `S3ObjectLockCheckpointSink`** for external S3 Object Lock `COMPLIANCE`/`GOVERNANCE` storage, or TLS-capable `RemoteAppendCheckpointSink` tested against the loopback SQLite WAL `IdempotentCheckpointStore` reference server) with `checkpoint_outbox` + `resync_missing_checkpoints()` gap recovery.
+## 2. Cryptographic & Audit Data Flow
 
-## 2. MirageCC (`mirage-engine/`)
-- **LLVM Pass Plugin (`libMirageCC.so`)**: Hooks into `PassBuilder::registerPipelineParsingCallback` (`mirage-cc`) and `registerOptimizerLastEPCallback`.
-- **Transformations**: Mixed Boolean-Arithmetic identities (`add`, `sub`, `xor` clearing `nsw`/`nuw` poison flags), two-share build-seeded constant blinding (`MIRAGE_SEED`), volatile-backed decoy CFG diamonds (`((v*(v+1))&1)==0`), and `DominatorTree`/`LoopInfo` inter-procedural heat analysis (defaulting to `MIRAGE_PROFILE=balanced`, with `MIRAGE_PROFILE=full` as explicit opt-in).
-- **Evaluation**: Fail-closed Alive2-style Z3 LLVM IR formal refinement & target path-coverage proofs over the restricted loop-free integer IR subset (`test_llvm_formal_translation.py`, never accepting `unknown` as `proven`), LLVM IR `nsw`/`nuw`/PHI/loop tests (`test_llvm_ir_semantics.py`), 100-pair randomized fuzzing, `full` vs `balanced` realistic workloads, 40-kernel stripped-ELF CFG validated against `opt -passes=dot-cfg` and independent `radare2` disassembly, Z3 symbolic recovery checks, and canonical doc-sync guard (`test_doc_consistency.py`).
+```mermaid
+flowchart LR
+    Plain["Plaintext Payload + (record_id, policy_id)"] -->|"256-bit Random DEK (AES-256-GCM + AAD)"| CT["Ciphertext Stored in SQLite WAL"]
+    DEK["Per-Record DEK"] -->|"Envelope Wrap (https:// Vault / KMS)"| WDEK["Wrapped DEK + nonce + kek_version"]
+    WDEK -->|"destroy_record_key() + secure_delete=ON"| Scrub["Scrubbed Keystore (InvalidTag on unwrap)"]
+    HL_Ev["Mutation Event"] -->|"Same SQLite Tx"| Outbox["audit_events + checkpoint_outbox"]
+    Outbox -->|"Idempotent (seq, entry_hash)"| Sink["S3 Object Lock / Remote Checkpoint Store"]
+```
 
-## 3. Control Center (`backend/` + `dashboard/`)
-- **Backend API (`v1.5.0`)**: Enforces Bearer tokens (static & expiring `ttl_seconds`) plus stateless OIDC/JWT verification (`RS256`/`ES256` JWKS & `HS256`), `/api/users/revoke`, role permissions (`reader`, `operator`, `auditor`, `admin`), adversarial-tested `org_id` isolation, expiry sweeps, report exports (`JSON`/`CSV`/`Markdown`), strict CORS, and `413` body limits.
-- **Dashboard (`v1.5`)**: Interactive web console supporting authenticated live backend mode and static WebCrypto preview mode on GitHub Pages (fed directly from OIDC-attested CI benchmark artifacts).
+## 3. Trust & Threat Boundaries
+
+```mermaid
+flowchart TD
+    Internet["Untrusted Network / Tenant Requests"] -->|"Boundary 1: External TLS Proxy + Caddy Headers"| API["Control Center API (127.0.0.1 / TLS Terminated)"]
+    API -->|"Boundary 2: OIDC JWT + No Redirect JWKS + SSRF Block"| Tenant["Isolated Tenant Context (org_id)"]
+    Tenant -->|"Boundary 3: SENTINELCORE_PRODUCTION=1"| NonExpKMS["Non-Exportable External KMS / Vault (Zero In-Process KEK)"]
+    API -->|"Boundary 4: Pipeline Supply Chain"| CI["SHA-Pinned Workflows + CodeQL + pip-audit + CycloneDX SBOM + Sigstore"]
+    Snapshot["Pre-Erasure Disk/VM Snapshot Boundary"] -.->|"Mitigated by External KMS Revocation, Not Retroactive on Local KEK"| ScrubNote["Live DB Erasure Verified (verify_deletion)"]
+```
+
+## 4. Component Overview
+
+- **HalfLifeFS (`halflife-engine/`)** — See [docs/crypto-design.md](crypto-design.md), [docs/erasure-guarantees.md](erasure-guarantees.md), and [docs/disaster-recovery.md](disaster-recovery.md).
+  - Enforces `SENTINELCORE_PRODUCTION=1` via `resolve_key_provider()` and `HalfLifeEngine`, rejecting explicit/env/co-located KEKs and co-located checkpoints while surfacing `production_mode` and `kek_resident_in_process`.
+  - Executes resumable `rotate_kek()` across `VaultTransitKeyProvider`, `HttpKmsKeyProvider`, and `S3ObjectLockCheckpointSink`, plus `scripts/backup_restore_drill.py` (`rpo_lost_committed_events == 0`, `rto_elapsed_ms <= 10000 ms`, corrupted backup rejection, pre-erasure snapshot scope test).
+- **MirageCC (`mirage-engine/`)** — See [docs/formal-verification.md](formal-verification.md) and [docs/benchmark-methodology.md](benchmark-methodology.md).
+  - `libMirageCC.so` supports `GlobalAlias` + `stripPointerCasts()` resolution (`resolveDirectCallee`), `switch` CFG preservation, `LoopInfo`/callgraph heat analysis (`MIRAGE_PROFILE=balanced|full`), `isIndirectTargetCompatible`, fail-closed Alive2-style Z3 translation proofs (`fadd`/`ptr`/`gep`/`atomicrmw` -> `unsupported_ir`), and `-fsanitize=undefined` + `minimize_failing_case()` ddmin fuzzing.
+- **Control Center & Supply Chain (`backend/`, `dashboard/`, `.github/`)** — See [docs/operations-runbook.md](operations-runbook.md), [SECURITY.md](../SECURITY.md), and [docs/limitations.md](limitations.md).
+  - Enforces JWKS SSRF/redirect/size caps (`validate_jwks_url`, `_NoRedirectHandler`, `MAX_JWKS_BYTES`), `SlidingWindowRateLimiter` (`429 RATE_LIMITED`), `redact_sensitive_text()`, `.is_relative_to()` path traversal blocking, `/api/dependencies` & `/api/operations`, SHA-pinned CI workflows with CodeQL + `pip-audit` + CycloneDX SBOM (`sbom.cdx.json`) + OIDC Sigstore provenance attestations.

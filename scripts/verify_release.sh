@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Independent external verifier for SentinelCore v1.5 releases & CI provenance attestations.
+# Independent external verifier for SentinelCore v1.6.0 releases & CI provenance attestations.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,6 +19,9 @@ if command -v gh >/dev/null 2>&1; then
   if gh run download --repo mildfriend3-blip/SentinelCore --name sentinelcore-signed-benchmarks -D "$TMP_DIR"; then
     gh attestation verify "$TMP_DIR/benchmarks/latest_results.json" --repo mildfriend3-blip/SentinelCore
     gh attestation verify "$TMP_DIR/docs/benchmark-report.md" --repo mildfriend3-blip/SentinelCore
+    if gh run download --repo mildfriend3-blip/SentinelCore --name sentinelcore-sbom -D "$TMP_DIR"; then
+      gh attestation verify "$TMP_DIR/sbom.cdx.json" --repo mildfriend3-blip/SentinelCore
+    fi
     echo "GitHub OIDC Sigstore provenance verified cleanly."
   else
     echo "Note: unable to download CI artifact (offline or unauthenticated gh CLI); local verification succeeded."

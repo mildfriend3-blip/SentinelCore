@@ -1,0 +1,98 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "name": "SentinelCore",
+      "version": "1.6.0",
+      "description": "Cryptographic data-retention and tamper-evident audit platform with experimental LLVM obfuscation research engine"
+    },
+    "tools": [
+      {
+        "vendor": "SentinelCore",
+        "name": "scripts/generate_sbom.py",
+        "version": "1.6.0"
+      }
+    ],
+    "properties": [
+      {
+        "name": "python_version",
+        "value": "3.14.10"
+      },
+      {
+        "name": "target_platform",
+        "value": "Android/aarch64"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "application",
+      "name": "sentinelcore/halflife-engine",
+      "version": "1.6.0",
+      "description": "HalfLifeFS Cryptographic Retention & Audit Engine",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4664d39d521b4482091a38678f92058a468bde478f70c3657b3e4d69405ac393"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "sentinelcore/mirage-engine",
+      "version": "1.6.0",
+      "description": "MirageCC LLVM Transformation & Formal Z3 Validation",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "aa5cc59c27d7aca5861e0ca745079963a6d334f5ba1993e1619fca984593f8b4"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "name": "sentinelcore/backend",
+      "version": "1.6.0",
+      "description": "SentinelCore Control Center REST API & Auth",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "050c9d4403ab1aa57a199c1b7599b5f44fe33b37b8cc0ad3e6ab3357540c29f9"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "name": "sentinelcore/dashboard",
+      "version": "1.6.0",
+      "description": "SentinelCore Control Center Dashboard UI",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f893a31616aef394d63271a40f94c2f212c67ae94dca7b772788d304a881eb7d"
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "name": "sentinelcore/benchmarks",
+      "version": "1.6.0",
+      "description": "SentinelCore Reproducible Benchmark & Regression Harness",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0d03ee61ce8526d88dda83d51de0bab14a2c55f915fd2d541090f9a0c4dd2c6b"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "cryptography",
+      "version": "51.0.1",
+      "purl": "pkg:pypi/cryptography@51.0.1"
+    }
+  ]
+}

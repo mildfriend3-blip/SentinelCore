@@ -5,12 +5,15 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import secrets
+import socket
 import sqlite3
 import threading
 import time
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Any
@@ -112,6 +115,64 @@ SUPPORTED_JWT_ALGS = frozenset({"HS256", "RS256", "ES256"})
 MAX_JWT_BYTES = 16384
 
 
+MAX_JWKS_BYTES = 256 * 1024
+
+
+class SSRFBlockedError(ValueError):
+    """Raised when an outbound URL violates SSRF egress policy."""
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        raise SSRFBlockedError(f"Outbound HTTP redirect blocked by SSRF policy ({code})")
+
+
+def validate_jwks_url(url: str, *, allow_loopback_http: bool = True) -> str:
+    """Validate JWKS endpoint URL against SSRF, unsupported schemes, private IPs, and metadata ranges."""
+    parsed = urllib.parse.urlparse(url.strip())
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        raise SSRFBlockedError(f"Unsupported URL scheme '{scheme}' for JWKS endpoint")
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise SSRFBlockedError("JWKS URL missing hostname")
+
+    is_loopback_host = host in ("localhost", "127.0.0.1", "::1")
+    if scheme == "http" and not (allow_loopback_http and is_loopback_host):
+        raise SSRFBlockedError("JWKS endpoint requires https:// (non-loopback http:// blocked)")
+    if not allow_loopback_http and is_loopback_host:
+        raise SSRFBlockedError("Loopback JWKS endpoint blocked in production SSRF mode")
+
+    candidate_ips: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
+    try:
+        candidate_ips.append(ipaddress.ip_address(host))
+    except ValueError:
+        if not is_loopback_host:
+            try:
+                infos = socket.getaddrinfo(host, parsed.port or (443 if scheme == "https" else 80), type=socket.SOCK_STREAM)
+                for info in infos:
+                    ip_str = info[4][0].split("%")[0]
+                    candidate_ips.append(ipaddress.ip_address(ip_str))
+            except OSError:
+                pass
+
+    for ip_obj in candidate_ips:
+        if ip_obj.is_loopback:
+            if not allow_loopback_http:
+                raise SSRFBlockedError(f"Loopback IP {ip_obj} blocked in production SSRF mode")
+            continue
+        if (
+            ip_obj.is_private
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        ):
+            raise SSRFBlockedError(f"Non-public IP {ip_obj} blocked by SSRF policy")
+
+    return url.strip()
+
+
 class OidcJwtVerifier:
     """Strict stateless OIDC/JWT Bearer token verifier supporting HS256, RS256, and ES256 JWKS."""
 
@@ -127,6 +188,7 @@ class OidcJwtVerifier:
         org_claim: str = "org_id",
         role_map: dict[str, str] | None = None,
         org_map: dict[str, str] | None = None,
+        allow_loopback_jwks: bool | None = None,
         accepted_algs: tuple[str, ...] | list[str] | None = None,
     ) -> None:
         clean_issuer = (issuer or "").strip()
@@ -157,8 +219,14 @@ class OidcJwtVerifier:
                     raise ValueError(f"Invalid mapped role '{target_role}' in role_map")
                 validated_role_map[str(src_val)] = str(target_role)
 
+        allow_lb = (
+            allow_loopback_jwks
+            if allow_loopback_jwks is not None
+            else (os.environ.get("SENTINELCORE_PRODUCTION") != "1" and os.environ.get("SENTINELCORE_STRICT_SSRF") != "1")
+        )
+        self.allow_loopback_jwks: bool = allow_lb
         self.hs256_secret = hs256_secret
-        self.jwks_url = jwks_url
+        self.jwks_url = validate_jwks_url(jwks_url, allow_loopback_http=allow_lb) if jwks_url else None
         self.issuer = clean_issuer
         self.audience = clean_audience
         self.role_claim = (role_claim or "role").strip()
@@ -265,8 +333,13 @@ class OidcJwtVerifier:
 
         if self.jwks_url:
             try:
-                with urllib.request.urlopen(self.jwks_url, timeout=3.0) as resp:
-                    self._load_jwks(json.loads(resp.read().decode("utf-8")))
+                safe_url = validate_jwks_url(self.jwks_url, allow_loopback_http=self.allow_loopback_jwks)
+                opener = urllib.request.build_opener(_NoRedirectHandler())
+                with opener.open(safe_url, timeout=3.0) as resp:
+                    raw = resp.read(MAX_JWKS_BYTES + 1)
+                    if len(raw) > MAX_JWKS_BYTES:
+                        return None
+                    self._load_jwks(json.loads(raw.decode("utf-8")))
             except Exception:
                 return None
             with self._jwks_lock:
@@ -399,9 +472,17 @@ class OidcJwtVerifier:
 class AuthStore:
     """Thread-safe SQLite-backed API token (static, short-lived, OIDC/JWT) and RBAC registry."""
 
-    def __init__(self, conn: sqlite3.Connection, lock: threading.RLock | None = None) -> None:
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        lock: threading.RLock | None = None,
+        production_mode: bool | None = None,
+    ) -> None:
         self.conn = conn
         self._lock = lock or threading.RLock()
+        self.production_mode: bool = (
+            production_mode if production_mode is not None else (os.environ.get("SENTINELCORE_PRODUCTION") == "1")
+        )
         self.oidc_verifier: OidcJwtVerifier | None = OidcJwtVerifier.from_env()
         with self._lock:
             self.conn.execute(
@@ -432,6 +513,9 @@ class AuthStore:
             self.bootstrap_admin_token: str | None = self._ensure_admin()
 
     def _ensure_admin(self) -> str | None:
+        if self.production_mode:
+            # Never provision static bearer tokens in production mode
+            return None
         env_token = os.environ.get("SENTINELCORE_ADMIN_TOKEN")
         existing = self.conn.execute("SELECT username FROM users WHERE role = 'admin' LIMIT 1").fetchone()
         if existing:
@@ -456,16 +540,17 @@ class AuthStore:
     def authenticate(self, raw_token: str | None) -> Principal | None:
         if not raw_token:
             return None
-        with self._lock:
-            row = self.conn.execute(
-                "SELECT username, org_id, role, active, expires_at FROM users WHERE token_hash = ?",
-                (hash_token(raw_token),),
-            ).fetchone()
-        if row:
-            exp = row[4]
-            if not row[3] or (exp is not None and time.time() >= float(exp)):
-                return None
-            return Principal(username=row[0], org_id=row[1], role=row[2], auth_mode="bearer-token")
+        if not self.production_mode:
+            with self._lock:
+                row = self.conn.execute(
+                    "SELECT username, org_id, role, active, expires_at FROM users WHERE token_hash = ?",
+                    (hash_token(raw_token),),
+                ).fetchone()
+            if row:
+                exp = row[4]
+                if not row[3] or (exp is not None and time.time() >= float(exp)):
+                    return None
+                return Principal(username=row[0], org_id=row[1], role=row[2], auth_mode="bearer-token")
 
         if raw_token.count(".") == 2:
             verifier = self.oidc_verifier or OidcJwtVerifier.from_env()
@@ -499,6 +584,8 @@ class AuthStore:
         role: str,
         ttl_seconds: int | None = None,
     ) -> dict[str, Any]:
+        if self.production_mode:
+            raise PermissionError("Static/local bearer user provisioning is disabled in production mode; configure OIDC IdP roles.")
         if role not in ROLE_PERMISSIONS:
             raise ValueError(f"Invalid role '{role}'. Must be one of: {', '.join(sorted(ROLE_PERMISSIONS))}")
         if not username or not username.replace("-", "").replace("_", "").isalnum():

@@ -778,6 +778,90 @@ class TestControlCenterAPI(unittest.TestCase):
             jwks_srv.shutdown()
             jwks_srv.server_close()
 
+    def test_production_mode_rate_limit_ssrf_sqli_traversal_redaction_and_deps(self) -> None:
+        from auth import AuthStore, SSRFBlockedError, validate_jwks_url
+        from server import OPS_TRACKER, RATE_LIMITER, redact_sensitive_text, validate_startup_security_config
+
+        # 1) Server-derived actor cannot be spoofed via request body
+        admin_tok = "test-admin-token-v02"
+        code, rec_res, _ = self._req(
+            "/api/records",
+            method="POST",
+            token=admin_tok,
+            body={"label": "actor-check", "policy_id": "ephemeral-10s", "content": "hi", "actor": "forged-superadmin"},
+        )
+        self.assertEqual(code, 201)
+        rid = rec_res["record"]["record_id"]
+        _, audit_res, _ = self._req("/api/audit", token=admin_tok)
+        rec_ev = next(e for e in audit_res["events"] if e.get("record_id") == rid)
+        self.assertEqual(rec_ev["actor"], "admin@default")
+
+        # 2) Path traversal & SQLi/malformed identifier blocking
+        for bad_static in ("/%2e%2e/backend/server.py", "/../../etc/passwd", "/..%5cserver.py"):
+            self.assertEqual(self._req(bad_static)[0], 404, msg=f"Traversal not blocked for {bad_static}")
+        for bad_id in ("'; DROP TABLE records;--", "../escape", "bad id with spaces"):
+            st_bad, _, _ = self._req(
+                "/api/records",
+                method="POST",
+                token=admin_tok,
+                body={"label": bad_id, "content": "x"},
+            )
+            self.assertEqual(st_bad, 400)
+
+        # 3) SSRF validation blocks metadata IPs, private CIDRs, non-HTTP(S) schemes, and loopback when disabled
+        for ssrf_url in (
+            "file:///etc/passwd",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://10.0.0.1/jwks.json",
+            "https://192.168.1.50/jwks.json",
+            "http://example.com/jwks.json",
+        ):
+            with self.assertRaises(SSRFBlockedError, msg=f"SSRF not blocked for {ssrf_url}"):
+                validate_jwks_url(ssrf_url, allow_loopback_http=True)
+        with self.assertRaises(SSRFBlockedError):
+            validate_jwks_url("http://127.0.0.1:9000/jwks.json", allow_loopback_http=False)
+
+        # 4) Secret redaction scrubs bearer tokens, JWTs, Vault tokens, and JSON secret fields
+        sample_log = 'Header Authorization: Bearer abc.def.123 jwt=eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1In0.sig vault=hvs.CAESIQ999 {"token":"mysecret","wrapped_dek":"abcd"}'
+        red = redact_sensitive_text(sample_log)
+        for leak in ("abc.def.123", "eyJhbGciOiJSUzI1NiJ9", "hvs.CAESIQ999", "mysecret", "abcd"):
+            self.assertNotIn(leak, red)
+
+        # 5) Production mode rejects static bearer tokens and insecure startup defaults
+        prev_prod = AUTH.production_mode
+        try:
+            prod_auth = AuthStore(ENGINE.conn, lock=ENGINE._lock, production_mode=True)
+            self.assertIsNone(prod_auth.bootstrap_admin_token)
+            self.assertIsNone(prod_auth.authenticate(admin_tok))
+            with self.assertRaises(PermissionError):
+                prod_auth.create_user("alice", "default", "reader", ttl_seconds=60)
+            prev_oidc = AUTH.oidc_verifier
+            AUTH.oidc_verifier = None
+            try:
+                with self.assertRaises(RuntimeError):
+                    validate_startup_security_config(host="127.0.0.1", production_mode=True)
+            finally:
+                AUTH.oidc_verifier = prev_oidc
+            AUTH.production_mode = True
+            with self.assertRaises(RuntimeError):
+                validate_startup_security_config(host="0.0.0.0", production_mode=True)
+        finally:
+            AUTH.production_mode = prev_prod
+
+        # 6) Dependency telemetry + operation tracker + HTTP 429 rate limiting
+        st_dep, deps, _ = self._req("/api/dependencies", token=admin_tok)
+        self.assertEqual(st_dep, 200)
+        self.assertIn("components", deps)
+        self.assertTrue(deps["simulated_local_mode"])
+        self.assertGreater(OPS_TRACKER.snapshot()["succeeded"], 0)
+
+        RATE_LIMITER.configure(max_requests=3, window_seconds=60.0)
+        try:
+            statuses = [self._req("/api/health")[0] for _ in range(5)]
+            self.assertIn(429, statuses)
+        finally:
+            RATE_LIMITER.configure(max_requests=300, window_seconds=60.0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

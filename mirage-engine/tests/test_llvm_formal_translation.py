@@ -574,7 +574,39 @@ entry:
   ret i32 0
 }
 """
-        for unsup in (loop_ir, call_ir, float_ir):
+        fadd_ir = """
+define i32 @fadd_fn(i32 %x) {
+entry:
+  %f = sitofp i32 %x to float
+  %g = fadd float %f, 1.000000e+00
+  %r = fptosi float %g to i32
+  ret i32 %r
+}
+"""
+        ptr_ir = """
+define i32 @ptr_fn(ptr %p) {
+entry:
+  ret i32 0
+}
+"""
+        gep_mem_ir = """
+define i32 @mem_gep_fn(i32 %x) {
+entry:
+  %arr = alloca [4 x i32]
+  %slot = getelementptr inbounds [4 x i32], ptr %arr, i64 0, i64 1
+  store i32 %x, ptr %slot
+  %v = load i32, ptr %slot
+  ret i32 %v
+}
+"""
+        atomic_mem_ir = """
+define i32 @mem_atomic_fn(ptr %p, i32 %x) {
+entry:
+  %old = atomicrmw add ptr %p, i32 %x seq_cst
+  ret i32 %old
+}
+"""
+        for unsup in (loop_ir, call_ir, float_ir, fadd_ir, ptr_ir, gep_mem_ir, atomic_mem_ir):
             _, r_u = self._run_equivalence_check(unsup, unsup)
             self.assertFalse(r_u["proven"])
             self.assertEqual(r_u["status"], "unsupported_ir")

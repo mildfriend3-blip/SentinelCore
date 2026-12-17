@@ -122,15 +122,11 @@ entry:
     def test_default_profile_is_balanced(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
-            src = td_path / "loop_probe.c"
+            src = MIRAGE_DIR / "benchmarks" / "samples" / "xorshift_cipher.c"
             out_bin = td_path / "loop_probe"
             metrics_path = td_path / "mirage_metrics.json"
-            src.write_text(
-                "int main(void){ volatile unsigned x=1; for(unsigned i=0;i<10;i++) x+=i; return (int)(x&1); }\n",
-                encoding="utf-8",
-            )
             env = {k: v for k, v in os.environ.items() if k != "MIRAGE_PROFILE"}
-            env["MIRAGE_METRICS_OUT"] = str(metrics_path)
+            env["MIRAGE_REPORT_PATH"] = str(metrics_path)
             plugin = MIRAGE_DIR / "libMirageCC.so"
             subprocess.run(["clang", "-O2", f"-fpass-plugin={plugin}", str(src), "-o", str(out_bin)], env=env, check=True)
             data = json.loads(metrics_path.read_text(encoding="utf-8"))

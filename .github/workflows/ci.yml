@@ -29,10 +29,12 @@ jobs:
           python-version: "3.12"
 
       - name: Install runtime dependencies & pip-audit
-        run: pip install --upgrade pip cryptography boto3 z3-solver pip-audit
+        run: pip install --upgrade pip -r backend/requirements.txt cryptography boto3 z3-solver pip-audit
 
       - name: Audit Python dependencies (pip-audit)
-        run: pip-audit --progress-spinner=off
+        run: |
+          pip-audit --progress-spinner=off
+          pip-audit -r backend/requirements.txt --progress-spinner=off
 
       - name: Generate CycloneDX SBOM & run SAST / pinning / release-gate checks
         run: |
@@ -71,7 +73,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang llvm-dev unzip
-          pip install cryptography z3-solver "moto[server]" boto3
+          pip install -r backend/requirements.txt cryptography z3-solver "moto[server]" boto3
           curl -fsSL https://github.com/radareorg/radare2/releases/download/6.2.6/radare2_6.2.6_amd64.deb -o /tmp/radare2.deb
           sudo dpkg -i /tmp/radare2.deb || sudo apt-get install -f -y
           r2 -version

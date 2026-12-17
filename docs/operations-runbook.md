@@ -1,5 +1,9 @@
 # SentinelCore Operations Runbook (`v1.6.0`)
 
+## 0. v2.0.0 Candidate JWKS Egress Requirement
+
+The candidate resolves the configured JWKS hostname, rejects DNS failures and any non-global address (except explicitly permitted loopback development endpoints), then connects directly to a validated IP. HTTPS certificate verification and SNI use the configured hostname. Do not disable certificate verification or weaken the production SSRF policy. Network egress controls should independently restrict the API process to the identity provider endpoints it requires.
+
 ## 1. Strict Production Startup Checklist (`SENTINELCORE_PRODUCTION=1`)
 
 Before exposing `backend/server.py` outside loopback development:

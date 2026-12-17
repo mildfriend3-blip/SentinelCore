@@ -60,6 +60,10 @@ def scan_python_sast(root: Path) -> list[str]:
             rel = str(py.relative_to(root))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Call):
+                    # Require explicit TLS client contexts with a pinned minimum version.
+                    if isinstance(node.func, ast.Attribute) and node.func.attr == "create_default_context":
+                        if isinstance(node.func.value, ast.Name) and node.func.value.id == "ssl":
+                            issues.append(f"{rel}:{node.lineno}: ssl.create_default_context() may permit legacy TLS; use an explicit TLS client context")
                     # Check subprocess.*(..., shell=True)
                     for kw in node.keywords:
                         if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True:

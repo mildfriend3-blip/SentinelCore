@@ -194,8 +194,10 @@ def validate_jwks_url(url: str, *, allow_loopback_http: bool = True) -> str:
 
 def _create_jwks_ssl_context() -> ssl.SSLContext:
     """Create a certificate-validating TLS context that rejects TLS versions below 1.2."""
-    context = ssl.create_default_context()
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.verify_mode = ssl.CERT_REQUIRED
+    context.check_hostname = True
     return context
 
 

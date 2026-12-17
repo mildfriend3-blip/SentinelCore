@@ -1,4 +1,4 @@
-# SentinelCore v1.5.4 Reproducible Benchmark Report
+# SentinelCore v1.6.0 Reproducible Benchmark Report
 
 Generated automatically by `python3 benchmarks/run_suite.py` with Ed25519 integrity manifest [benchmarks/latest_results.manifest.json](../benchmarks/latest_results.manifest.json) (and Sigstore OIDC CI attestation on GitHub Actions pushes via `actions/attest-build-provenance`).
 Verify local manifest integrity anytime with `./scripts/verify_release.sh` or `python3 benchmarks/verify_artifact.py`.
@@ -7,8 +7,8 @@ Verify local manifest integrity anytime with `./scripts/verify_release.sh` or `p
 - **Provenance Role:** Local Developer/Device Reproduction Snapshot (`ci_run_id=null` — run CI Pages artifact for `Linux/x86_64` + Z3/radare2)
 - **OS / Architecture:** `Android` / `aarch64` (`Cortex-A55`, `8` logical CPUs, load `None`)
 - **Compiler / Runtime:** `clang version 21.1.8` (`LLVM: 21.1.8`) | Python `3.14.10`
-- **Timestamp (UTC) / Git Commit:** `2026-12-17T17:02:36Z` | `6d740df0105d2987670bb576c5b5d982fab917ed` (`git_core_dirty=False`)
-- **Source Tree SHA-256 (`source_tree_sha256`):** `ef6bfd5bc1c4c507f0d13d93ce5811e01c703c3c65314cce39eb310c3b4f1997`
+- **Timestamp (UTC) / Git Commit:** `2026-12-17T18:33:03Z` | `57d9e4c85db974682cd9704714c099abd04f075c` (`git_core_dirty=False`)
+- **Source Tree SHA-256 (`source_tree_sha256`):** `95f4ae07a1347da6eb3e0cacd59b16c56ad6913326fa2bc002bea66c80cd82a8`
 - **CI Run ID:** `None`
 
 ## 2. Measurement Methodology & Experimental Controls
@@ -24,35 +24,35 @@ Verify local manifest integrity anytime with `./scripts/verify_release.sh` or `p
 
 | Plaintext Bytes | Ciphertext Bytes | Encrypt (ms) | Decrypt (ms) | Erase & Verify (ms) | Verified |
 | --- | --- | --- | --- | --- | --- |
-| 256 | 272 | 10.989 | 7.947 | 14.523 | True |
-| 4096 | 4112 | 8.153 | 8.027 | 10.837 | True |
-| 65536 | 65552 | 14.693 | 6.603 | 10.032 | True |
+| 256 | 272 | 25.059 | 17.429 | 28.825 | True |
+| 4096 | 4112 | 23.918 | 4.659 | 8.106 | True |
+| 65536 | 65552 | 7.094 | 4.266 | 7.55 | True |
 
 ## 4. MirageCC -O2 Micro-Samples (`full` N=30 paired vs `balanced` N=30 paired) & Realistic Workloads
 - **All Measured Trials Consistent & Exact Output Preserved:** `True`
 
 | Sample | Timing Method | Full Overhead % | Balanced Overhead % | Balanced Paired 95% CI % | Status (`balanced`) | Skipped Hot Ops (`balanced`) | Binary Size Overhead % |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `crc_checksum.c` | `subprocess_wall_paired_median (N=30 paired, 3 warmup, core=7)` | `+9.23%` | `-3.36%` | `[-6.07%, +5.38%]` | `pass` | `14` | `+5.48%` |
-| `license_verify.c` | `subprocess_wall_paired_median (N=30 paired, 3 warmup, core=7)` | `+5.09%` | `-3.90%` | `[-4.58%, +2.91%]` | `pass` | `1` | `+3.56%` |
-| `quicksort_bench.c` | `subprocess_wall_paired_median (N=30 paired, 3 warmup, core=7)` | `+7.18%` | `+4.52%` | `[-3.10%, +7.20%]` | `pass` | `16` | `+8.09%` |
-| `sub_overflow_edge.c` | `subprocess_wall_paired_median (N=30 paired, 3 warmup, core=7)` | `+3.03%` | `+3.49%` | `[-3.69%, +9.57%]` | `pass` | `0` | `+10.20%` |
-| `xorshift_cipher.c` | `internal_clock_monotonic_paired (N=30 paired, 3 warmup, core=7)` | `+193.17%` | `+0.73%` | `[+0.14%, +2.72%]` | `pass` | `13` | `+8.64%` |
+| `crc_checksum.c` | `subprocess_wall_paired_median (N=30 paired, 3 warmup, core=7)` | `+4.39%` | `-2.24%` | `[-21.85%, +4.61%]` | `pass` | `14` | `+5.48%` |
+| `license_verify.c` | `subprocess_wall_paired_median (N=30 paired, 3 warmup, core=7)` | `-1.44%` | `-2.63%` | `[-9.25%, +1.84%]` | `pass` | `1` | `+3.56%` |
+| `quicksort_bench.c` | `subprocess_wall_paired_median (N=30 paired, 3 warmup, core=7)` | `-0.59%` | `+1.16%` | `[-1.15%, +1.98%]` | `pass` | `16` | `+8.09%` |
+| `sub_overflow_edge.c` | `subprocess_wall_paired_median (N=30 paired, 3 warmup, core=7)` | `+2.87%` | `+0.28%` | `[-2.53%, +3.66%]` | `pass` | `0` | `+10.20%` |
+| `xorshift_cipher.c` | `internal_clock_monotonic_paired (N=30 paired, 3 warmup, core=7)` | `+179.05%` | `+0.85%` | `[-2.14%, +3.79%]` | `pass` | `13` | `+8.64%` |
 
 ### Realistic Multi-Function Crypto/Compute Workloads (`internal_clock_monotonic_paired`, `N=30` paired + 3 warmup)
 
 | Workload | Baseline Median / Mean (ms) | Full Overhead % | Balanced Overhead % | Balanced Paired 95% CI % | Status (`balanced`) | Skipped Hot Ops |
 | --- | --- | --- | --- | --- | --- | --- |
-| `matrix_convolve.c` | 23.507 / 24.033 | `+118.09%` | `+0.16%` | `[-0.81%, +2.55%]` | `pass` | `39` |
-| `sha256_merkle_batch.c` | 23.597 / 23.728 | `+124.42%` | `+0.52%` | `[-0.58%, +1.26%]` | `pass` | `50` |
-| `spn_stream_cipher.c` | 13.73 / 13.846 | `+20.74%` | `-0.15%` | `[-1.16%, +1.45%]` | `pass` | `40` |
+| `matrix_convolve.c` | 24.797 / 25.267 | `+124.12%` | `+0.51%` | `[-0.60%, +1.98%]` | `pass` | `39` |
+| `sha256_merkle_batch.c` | 25.974 / 26.541 | `+130.21%` | `+0.89%` | `[+0.23%, +1.50%]` | `pass` | `50` |
+| `spn_stream_cipher.c` | 16.908 / 17.257 | `+19.43%` | `-0.23%` | `[-1.12%, +0.85%]` | `pass` | `40` |
 
 ### Paired Measurement Uncertainty Audit (`inconclusive_count=0`)
 - **All `-O2` samples and realistic workloads completed within statistical precision bounds (`0` inconclusive measurements).**
 
 ## 5. 40-Kernel Reverse-Engineering, Constant Blinding & CFG Validation
 - **40-Kernel Behaviour Preserved:** `True`
-- **Stripped ELF (`-s`) Machine Instruction / Bool-Arith Expansion:** `+95.85%` / `+341.14%`
+- **Stripped ELF (`-s`) Machine Instruction / Bool-Arith Expansion:** `+95.91%` / `+340.97%`
 - **Stripped Object Native Basic-Block Expansion / McCabe Delta:** `+86.67%` / `+0.05`
 - **CFG Ground-Truth Validation vs `LLVM opt -passes=dot-cfg`:** LLVM `.dot` BB expansion `+129.26%` | MAE delta `1.95` BBs | Pearson `r=0.968` across 80 IR/native pairs
 - **40-Kernel Constant Exposure Audit (`25` kernels with hex literals):** `0/50` recovered (`0.0` exposure rate after entry-hoisted XOR blinding)

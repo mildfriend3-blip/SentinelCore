@@ -176,6 +176,12 @@ def _resolve_jwks_target(
         raise SSRFBlockedError("JWKS hostname resolved to no addresses")
 
     for address in addresses:
+        # A loopback development hostname must never be redirected to a public
+        # address by a modified hosts file or resolver response.
+        if explicit_loopback_name and not address.is_loopback:
+            raise SSRFBlockedError(
+                f"Loopback JWKS hostname resolved to non-loopback IP {address}"
+            )
         if address.is_loopback:
             if not (allow_loopback_http and explicit_loopback_name):
                 raise SSRFBlockedError(f"Loopback IP {address} blocked by JWKS SSRF policy")

@@ -13,7 +13,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from cryptography.exceptions import InvalidTag
 
@@ -476,8 +476,9 @@ class HalfLifeEngine:
         new_key_provider: KeyProvider | None = None,
         actor: str = "system",
         resume: bool = True,
+        on_checkpoint: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
-        """Resumable KEK rotation across active records without re-encrypting payloads."""
+        """Resumable, idempotent KEK rotation across active records without re-encrypting payloads."""
         with self._lock:
             old_provider = self.key_provider
             target_provider = new_key_provider or old_provider
@@ -503,9 +504,42 @@ class HalfLifeEngine:
                 else None
             )
 
+            # Idempotent concurrent-request short-circuit if target KEK is already active & no incomplete rotation exists
+            if inc is None and new_key_provider is not None and not in_place_vault:
+                same_kek = (
+                    getattr(old_provider, "_master_key", None) is not None
+                    and getattr(target_provider, "_master_key", None) is not None
+                    and old_provider.kek == target_provider.kek
+                    and old_provider.info.location == target_provider.info.location
+                )
+                if same_kek:
+                    cur_ver_row = self.conn.execute(
+                        "SELECT COALESCE(MAX(kek_version), 1) FROM keystore WHERE destroyed = 0"
+                    ).fetchone()
+                    cur_ver = int(cur_ver_row[0]) if cur_ver_row else 1
+                    stranded = self.conn.execute(
+                        """
+                        SELECT COUNT(*) FROM records r
+                        JOIN keystore k ON r.record_id = k.record_id
+                        WHERE k.destroyed = 0 AND r.status = 'ACTIVE' AND k.kek_version < ?
+                        """,
+                        (cur_ver,),
+                    ).fetchone()[0]
+                    if stranded == 0:
+                        return {
+                            "rotation_id": None,
+                            "resumed": False,
+                            "already_at_target": True,
+                            "rotated_records": 0,
+                            "total_rotated_in_cycle": 0,
+                            "old_provider_type": old_provider.info.provider_type,
+                            "new_provider_type": target_provider.info.provider_type,
+                            "max_kek_version": cur_ver,
+                        }
+
             resuming = inc is not None
             if inc is not None:
-                rotation_id, target_version, already_rotated = str(inc[0]), int(inc[1]), int(inc[2])
+                rotation_id, target_version = str(inc[0]), int(inc[1])
                 self.conn.execute(
                     "UPDATE kek_rotations SET status = 'IN_PROGRESS', error_message = NULL WHERE rotation_id = ?",
                     (rotation_id,),
@@ -516,7 +550,6 @@ class HalfLifeEngine:
                     "SELECT COALESCE(MAX(kek_version), 1) FROM keystore WHERE destroyed = 0"
                 ).fetchone()
                 target_version = int(cur_max_row[0]) + 1
-                already_rotated = 0
                 rotation_id = f"rot_{secrets.token_hex(6)}"
                 if in_place_vault:
                     old_provider.rotate_key()
@@ -537,6 +570,9 @@ class HalfLifeEngine:
                 )
                 self.conn.commit()
 
+            if on_checkpoint is not None:
+                on_checkpoint("after_start")
+
             rows = self.conn.execute(
                 """
                 SELECT r.record_id, r.policy_id, r.org_id, k.wrap_nonce, k.wrapped_dek, k.kek_version
@@ -550,7 +586,7 @@ class HalfLifeEngine:
 
             rotated_now = 0
             try:
-                for rec_id, policy_id, _org_id, w_nonce, w_dek, k_ver in rows:
+                for idx, (rec_id, policy_id, _org_id, w_nonce, w_dek, k_ver) in enumerate(rows, start=1):
                     aad = self._aad(rec_id, policy_id)
                     if in_place_vault:
                         new_nonce, new_wrapped = old_provider.rewrap_dek(w_nonce, w_dek, aad)
@@ -569,61 +605,102 @@ class HalfLifeEngine:
                         (new_nonce, new_wrapped, target_version, rec_id),
                     )
                     rotated_now += 1
+                    total_at_target = self.conn.execute(
+                        """
+                        SELECT COUNT(*) FROM records r
+                        JOIN keystore k ON r.record_id = k.record_id
+                        WHERE k.destroyed = 0 AND r.status = 'ACTIVE' AND k.kek_version >= ?
+                        """,
+                        (target_version,),
+                    ).fetchone()[0]
                     self.conn.execute(
                         "UPDATE kek_rotations SET rotated_records = ? WHERE rotation_id = ?",
-                        (already_rotated + rotated_now, rotation_id),
+                        (int(total_at_target), rotation_id),
                     )
                     self.conn.commit()
+                    if on_checkpoint is not None:
+                        on_checkpoint(f"after_record_{idx}")
             except Exception as exc:
-                self.conn.execute(
-                    "UPDATE kek_rotations SET status = 'FAILED', error_message = ? WHERE rotation_id = ?",
-                    (str(exc), rotation_id),
-                )
-                self.conn.commit()
+                try:
+                    self.conn.rollback()
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    self.conn.execute(
+                        "UPDATE kek_rotations SET status = 'FAILED', error_message = ? WHERE rotation_id = ?",
+                        (str(exc), rotation_id),
+                    )
+                    self.conn.commit()
+                    self.audit.append(
+                        "KEK_ROTATION_FAILED",
+                        "keystore",
+                        actor,
+                        {
+                            "rotation_id": rotation_id,
+                            "target_version": target_version,
+                            "rotated_this_attempt": rotated_now,
+                            "remaining_records": len(rows) - rotated_now,
+                            "error": str(exc),
+                        },
+                        org_id="default",
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+                raise
+
+            if on_checkpoint is not None:
+                on_checkpoint("before_complete")
+
+            total_at_target = self.conn.execute(
+                """
+                SELECT COUNT(*) FROM records r
+                JOIN keystore k ON r.record_id = k.record_id
+                WHERE k.destroyed = 0 AND r.status = 'ACTIVE' AND k.kek_version >= ?
+                """,
+                (target_version,),
+            ).fetchone()[0]
+
+            try:
                 self.audit.append(
-                    "KEK_ROTATION_FAILED",
+                    "KEK_ROTATED",
                     "keystore",
                     actor,
                     {
                         "rotation_id": rotation_id,
-                        "target_version": target_version,
-                        "rotated_this_attempt": rotated_now,
-                        "remaining_records": len(rows) - rotated_now,
-                        "error": str(exc),
+                        "resumed": resuming,
+                        "old_provider_type": old_provider.info.provider_type,
+                        "new_provider_type": target_provider.info.provider_type,
+                        "rotated_records": rotated_now,
+                        "total_rotated_in_cycle": int(total_at_target),
+                        "max_kek_version": target_version,
                     },
                     org_id="default",
                 )
+                self.conn.execute(
+                    "UPDATE kek_rotations SET status = 'COMPLETED', rotated_records = ?, completed_at = ? WHERE rotation_id = ?",
+                    (int(total_at_target), time.time(), rotation_id),
+                )
+                self.conn.commit()
+            except Exception as exc:
+                try:
+                    self.conn.execute(
+                        "UPDATE kek_rotations SET status = 'FAILED', error_message = ? WHERE rotation_id = ?",
+                        (str(exc), rotation_id),
+                    )
+                    self.conn.commit()
+                except Exception:  # noqa: BLE001
+                    pass
                 raise
-
-            self.conn.execute(
-                "UPDATE kek_rotations SET status = 'COMPLETED', completed_at = ? WHERE rotation_id = ?",
-                (time.time(), rotation_id),
-            )
-            self.conn.commit()
 
             self.key_provider = target_provider
             self._kek = getattr(target_provider, "_master_key", None) and target_provider.kek or b""
 
-            self.audit.append(
-                "KEK_ROTATED",
-                "keystore",
-                actor,
-                {
-                    "rotation_id": rotation_id,
-                    "resumed": resuming,
-                    "old_provider_type": old_provider.info.provider_type,
-                    "new_provider_type": target_provider.info.provider_type,
-                    "rotated_records": rotated_now,
-                    "total_rotated_in_cycle": already_rotated + rotated_now,
-                    "max_kek_version": target_version,
-                },
-                org_id="default",
-            )
             return {
                 "rotation_id": rotation_id,
                 "resumed": resuming,
+                "already_at_target": False,
                 "rotated_records": rotated_now,
-                "total_rotated_in_cycle": already_rotated + rotated_now,
+                "total_rotated_in_cycle": int(total_at_target),
                 "old_provider_type": old_provider.info.provider_type,
                 "new_provider_type": target_provider.info.provider_type,
                 "max_kek_version": target_version,

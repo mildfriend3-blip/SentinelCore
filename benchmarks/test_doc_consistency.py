@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "benchmarks") not in sys.path:
     sys.path.insert(0, str(ROOT / "benchmarks"))
 
-from check_regressions import check_thresholds
+from check_regressions import check_environment_compatibility, check_thresholds
 from run_suite import _render_markdown_report
 from sync_docs import TARGETS, _replace_block
 
@@ -38,21 +38,28 @@ class TestBenchmarkDocConsistency(unittest.TestCase):
 
     def test_statistical_regression_gate_catches_real_regression_and_tolerates_subms_noise(self) -> None:
         base = json.loads((ROOT / "benchmarks" / "latest_results.json").read_text(encoding="utf-8"))
-        # Construct a clean baseline dict with N=30 across both samples & workloads
         clean = copy.deepcopy(base)
-        for s in clean["mirage"]["selective_balanced_samples"]:
-            s["timing_trials"] = 30
-            s["baseline_timing_stats"]["trials"] = 30
-            s["mirage_timing_stats"]["trials"] = 30
-            if s["sample"] == "xorshift_cipher.c":
-                s["execution_time_overhead_pct"] = -0.87
-                s["baseline_avg_ms"] = 9.275
-                s["mirage_avg_ms"] = 9.194
-                s["baseline_timing_stats"].update({"mean_ms": 9.266, "stdev_ms": 0.112})
-                s["mirage_timing_stats"].update({"mean_ms": 9.215, "stdev_ms": 0.069})
+        for bucket in (
+            clean["mirage"]["samples"],
+            clean["mirage"]["selective_balanced_samples"],
+            clean["mirage"]["optimization_matrix"],
+            clean["mirage"]["realistic_workloads"]["full"],
+            clean["mirage"]["realistic_workloads"]["balanced"],
+        ):
+            for s in bucket:
+                s["timing_trials"] = 30
+                for sk in ("baseline_timing_stats", "mirage_timing_stats", "baseline_wall_timing_stats", "mirage_wall_timing_stats"):
+                    st = s.get(sk)
+                    if st:
+                        st["trials"] = 30
+                        st["raw_timings_ms"] = [float(st.get("mean_ms") or 1.0)] * 30
         self.assertEqual(check_thresholds(clean), [])
 
-        # Real statistically significant +34.43% regression on xorshift_cipher.c must fail
+        other_env = copy.deepcopy(clean)
+        other_env["provenance"]["os"] = "Linux"
+        other_env["provenance"]["machine"] = "x86_64"
+        self.assertGreaterEqual(len(check_environment_compatibility(clean, other_env)), 2)
+
         regressed = copy.deepcopy(clean)
         xs = next(s for s in regressed["mirage"]["selective_balanced_samples"] if s["sample"] == "xorshift_cipher.c")
         xs["execution_time_overhead_pct"] = 34.43
@@ -61,17 +68,27 @@ class TestBenchmarkDocConsistency(unittest.TestCase):
         xs["baseline_timing_stats"].update({"mean_ms": 9.167, "stdev_ms": 0.068})
         xs["mirage_timing_stats"].update({"mean_ms": 12.321, "stdev_ms": 0.065})
         errs = check_thresholds(regressed)
-        self.assertTrue(any("xorshift_cipher.c" in e for e in errs), msg=f"Expected failure, got: {errs}")
+        self.assertTrue(any("xorshift_cipher.c" in e and "execution_time_overhead_pct" in e for e in errs), msg=f"Got: {errs}")
 
-        # Sub-millisecond subprocess launch jitter (+18% on a 1.1 ms CLI sample, delta <= 0.5 ms) must not false-fail
+        wall_reg = copy.deepcopy(clean)
+        xs_w = next(s for s in wall_reg["mirage"]["selective_balanced_samples"] if s["sample"] == "xorshift_cipher.c")
+        xs_w["wall_execution_time_overhead_pct"] = 35.0
+        xs_w["baseline_wall_timing_stats"].update({"mean_ms": 15.0, "stdev_ms": 0.2})
+        xs_w["mirage_wall_timing_stats"].update({"mean_ms": 20.5, "stdev_ms": 0.2})
+        w_errs = check_thresholds(wall_reg)
+        self.assertTrue(any("wall_execution_time_overhead_pct" in e for e in w_errs), msg=f"Got: {w_errs}")
+
         noisy = copy.deepcopy(clean)
         crc = next(s for s in noisy["mirage"]["selective_balanced_samples"] if s["sample"] == "crc_checksum.c")
         crc["timing_source"] = "subprocess_wall_median (N=30 measured, 3 warmup)"
         crc["execution_time_overhead_pct"] = 18.0
+        crc["wall_execution_time_overhead_pct"] = 18.0
         crc["baseline_avg_ms"] = 1.10
         crc["mirage_avg_ms"] = 1.30
         crc["baseline_timing_stats"].update({"mean_ms": 1.12, "stdev_ms": 0.35})
         crc["mirage_timing_stats"].update({"mean_ms": 1.32, "stdev_ms": 0.40})
+        crc["baseline_wall_timing_stats"].update({"mean_ms": 1.12, "stdev_ms": 0.35})
+        crc["mirage_wall_timing_stats"].update({"mean_ms": 1.32, "stdev_ms": 0.40})
         self.assertEqual(check_thresholds(noisy), [])
 
 

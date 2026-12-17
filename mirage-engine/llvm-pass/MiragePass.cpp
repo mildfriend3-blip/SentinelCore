@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <queue>
 #include <random>
 #include <set>
 #include <string>
@@ -94,8 +95,33 @@ public:
       }
     }
 
-    // Inter-procedural hot-callee detection: functions called from inside any natural loop.
+    // Inter-procedural hot-callee detection:
+    // 1. Seed direct & conservative indirect callees invoked inside any natural loop (including nested loops).
+    // 2. Seed self-recursive and mutually recursive functions (cycles in static call graph).
+    // 3. Fixed-point propagate reachability through direct and conservative indirect call edges.
+    std::map<const Function *, std::vector<const Function *>> callGraph;
+    std::set<const Function *> hasIndirectCall;
+    std::set<const Function *> addressTakenFns;
     std::set<const Function *> calledInLoop;
+
+    for (const Function &F : M) {
+      if (!F.isDeclaration() && !F.empty() && F.hasAddressTaken()) {
+        addressTakenFns.insert(&F);
+      }
+    }
+
+    auto resolveDirectCallee = [](const CallBase *CB) -> const Function * {
+      if (!CB || CB->isInlineAsm())
+        return nullptr;
+      if (const Function *Direct = CB->getCalledFunction())
+        return Direct;
+      if (const Value *CalleeOp = CB->getCalledOperand()) {
+        if (const Function *Stripped = dyn_cast<Function>(CalleeOp->stripPointerCasts()))
+          return Stripped;
+      }
+      return nullptr;
+    };
+
     for (Function &F : M) {
       if (F.isDeclaration() || F.empty())
         continue;
@@ -103,12 +129,77 @@ public:
       LoopInfo LI;
       LI.analyze(DT);
       for (BasicBlock &BB : F) {
-        if (LI.getLoopDepth(&BB) == 0)
-          continue;
+        const bool inNaturalLoop = LI.getLoopDepth(&BB) > 0;
         for (Instruction &I : BB) {
-          if (auto *CB = dyn_cast<CallBase>(&I)) {
-            if (Function *Callee = CB->getCalledFunction()) {
+          auto *CB = dyn_cast<CallBase>(&I);
+          if (!CB || CB->isInlineAsm())
+            continue;
+          if (const Function *Callee = resolveDirectCallee(CB)) {
+            if (!Callee->isDeclaration() && !Callee->empty()) {
+              callGraph[&F].push_back(Callee);
+            }
+            if (inNaturalLoop) {
               calledInLoop.insert(Callee);
+            }
+          } else {
+            // Indirect / function-pointer / unknown call target
+            hasIndirectCall.insert(&F);
+            if (inNaturalLoop) {
+              for (const Function *AddrFn : addressTakenFns) {
+                calledInLoop.insert(AddrFn);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Detect direct or mutual recursion cycles cleanly via per-node BFS reachability.
+    for (const Function &F : M) {
+      if (F.isDeclaration() || F.empty())
+        continue;
+      std::set<const Function *> visited;
+      std::queue<const Function *> q;
+      for (const Function *Next : callGraph[&F]) {
+        if (Next == &F) {
+          calledInLoop.insert(&F);
+          break;
+        }
+        if (visited.insert(Next).second)
+          q.push(Next);
+      }
+      while (!q.empty()) {
+        const Function *Cur = q.front();
+        q.pop();
+        for (const Function *Next : callGraph[Cur]) {
+          if (Next == &F) {
+            calledInLoop.insert(&F);
+            break;
+          }
+          if (visited.insert(Next).second)
+            q.push(Next);
+        }
+      }
+    }
+
+    // Fixed-point transitive propagation: callees of hot functions (direct or conservative indirect) are hot.
+    {
+      std::queue<const Function *> work;
+      for (const Function *Hot : calledInLoop) {
+        work.push(Hot);
+      }
+      while (!work.empty()) {
+        const Function *Cur = work.front();
+        work.pop();
+        for (const Function *Next : callGraph[Cur]) {
+          if (calledInLoop.insert(Next).second) {
+            work.push(Next);
+          }
+        }
+        if (hasIndirectCall.count(Cur) > 0) {
+          for (const Function *AddrFn : addressTakenFns) {
+            if (calledInLoop.insert(AddrFn).second) {
+              work.push(AddrFn);
             }
           }
         }
@@ -131,7 +222,9 @@ public:
       // 1. Insert opaque CFG diamond at Entry first (before MBA/constant blinding) so
       // Entry terminator stays intact and no Instruction* pointer can be invalidated by MBA erasure.
       BasicBlock &Entry = F.getEntryBlock();
-      if (!(selectiveMode && fnIsHotCallee)) {
+      if (selectiveMode && fnIsHotCallee) {
+        skippedHotLoopOps++;
+      } else {
         auto SplitIt = Entry.getFirstNonPHIOrDbgOrAlloca();
         if (SplitIt != Entry.end() && !isa<LandingPadInst>(&*SplitIt)) {
           Instruction *SplitPt = &*SplitIt;
@@ -172,7 +265,9 @@ public:
       // so every user instruction in Entry (split or unsplit) and all successors are dominated.
       // Skip hot-loop callees in balanced/selective mode so volatile stack spills don't execute O(N) times per call.
       auto FirstNonAllocaIt = Entry.getFirstNonPHIOrDbgOrAlloca();
-      if (blindConstants && !(selectiveMode && fnIsHotCallee) && FirstNonAllocaIt != Entry.end() && !isa<LandingPadInst>(&*FirstNonAllocaIt)) {
+      if (blindConstants && selectiveMode && fnIsHotCallee) {
+        skippedHotLoopOps++;
+      } else if (blindConstants && FirstNonAllocaIt != Entry.end() && !isa<LandingPadInst>(&*FirstNonAllocaIt)) {
         std::vector<std::pair<Instruction *, unsigned>> blindTargets;
         for (BasicBlock &BB : F) {
           if (BB.getName().starts_with("mirage.decoy"))

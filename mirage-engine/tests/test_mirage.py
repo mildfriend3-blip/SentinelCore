@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -132,6 +133,149 @@ entry:
             data = json.loads(metrics_path.read_text(encoding="utf-8"))
             self.assertEqual(data["profile"], "balanced")
             self.assertGreater(data["skipped_hot_loop_ops"], 0)
+
+    def test_balanced_call_graph_edge_cases_and_llvm_verifier(self) -> None:
+        c_src = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <time.h>
+
+typedef uint32_t (*cb_t)(uint32_t, uint32_t);
+
+__attribute__((noinline))
+static uint32_t indirect_hot_op(uint32_t a, uint32_t b) {
+    return (a ^ b) + ((a + 0x13579BDFu) & 0xFFFFu);
+}
+
+__attribute__((noinline))
+static uint32_t transitive_leaf(uint32_t x) {
+    return (x + 0x2468ACE1u) ^ (x >> 3);
+}
+
+__attribute__((noinline))
+static uint32_t transitive_mid(uint32_t x, uint32_t y) {
+    return transitive_leaf(x + y) ^ 0x5A5A5A5Au;
+}
+
+__attribute__((noinline))
+static uint32_t shared_callee(uint32_t x) {
+    return (x ^ 0xCAFEBABEu) + 17u;
+}
+
+__attribute__((noinline))
+static uint32_t rec_accum(uint32_t n, uint32_t acc) {
+    if (n <= 1u) return acc ^ 0x10203040u;
+    return rec_accum(n - 1u, acc + n) ^ rec_accum(n - 2u, acc ^ n);
+}
+
+__attribute__((noinline))
+static uint32_t mutual_b(uint32_t n, uint32_t acc);
+
+__attribute__((noinline))
+static uint32_t mutual_a(uint32_t n, uint32_t acc) {
+    if (n <= 1u) return acc ^ 0x11223344u;
+    return (mutual_b(n - 1u, acc ^ n) ^ mutual_b(n - 2u, acc + n)) + 3u;
+}
+
+__attribute__((noinline))
+static uint32_t mutual_b(uint32_t n, uint32_t acc) {
+    if (n <= 1u) return acc ^ 0x05060708u;
+    return mutual_a(n - 1u, acc + (n << 1)) ^ mutual_a(n - 2u, acc - n);
+}
+
+__attribute__((noinline))
+static uint32_t dispatch_indirect(cb_t fn, uint32_t count) {
+    uint32_t acc = 0x12345678u;
+    for (uint32_t i = 0; i < count; i++) {
+        acc = fn(acc, i);
+    }
+    return acc;
+}
+
+__attribute__((noinline))
+static uint32_t nested_caller(uint32_t outer, uint32_t inner) {
+    uint32_t acc = 0u;
+    for (uint32_t i = 0; i < outer; i++) {
+        for (uint32_t j = 0; j < inner; j++) {
+            acc ^= transitive_mid(i, j) + shared_callee(acc + j);
+        }
+    }
+    return acc;
+}
+
+__attribute__((noinline))
+static uint32_t cold_caller(uint32_t seed) {
+    return (shared_callee(seed) + 0x778899AAu) ^ (seed - 0x01020304u);
+}
+
+int main(void) {
+    volatile cb_t fp = indirect_hot_op;
+    uint32_t r1 = dispatch_indirect(fp, 200000u);
+    uint32_t r2 = nested_caller(200u, 200u);
+    uint32_t r3 = rec_accum(12u, 7u);
+    uint32_t r4 = mutual_a(10u, 11u);
+    uint32_t r5 = cold_caller(r1 ^ r2);
+    printf("cg=%08x:%08x:%08x:%08x:%08x\n", r1, r2, r3, r4, r5);
+    return 0;
+}
+"""
+        plugin = MIRAGE_DIR / "libMirageCC.so"
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            src = td_path / "cg_edges.c"
+            src.write_text(c_src, encoding="utf-8")
+            base_bin = td_path / "cg_base"
+            bal_bin = td_path / "cg_bal"
+            bal_ll = td_path / "cg_bal.ll"
+            full_ll = td_path / "cg_full.ll"
+            bal_metrics = td_path / "bal_metrics.json"
+
+            subprocess.run(["clang", "-O2", str(src), "-o", str(base_bin)], check=True)
+
+            env_bal = dict(os.environ)
+            env_bal["MIRAGE_PROFILE"] = "balanced"
+            env_bal["MIRAGE_REPORT_PATH"] = str(bal_metrics)
+            subprocess.run(
+                ["clang", "-O2", f"-fpass-plugin={plugin}", str(src), "-S", "-emit-llvm", "-o", str(bal_ll)],
+                env=env_bal,
+                check=True,
+            )
+            subprocess.run(["opt", "-passes=verify", str(bal_ll), "-disable-output"], check=True)
+            subprocess.run(
+                ["clang", "-O2", f"-fpass-plugin={plugin}", str(src), "-o", str(bal_bin)],
+                env=env_bal,
+                check=True,
+            )
+
+            env_full = dict(os.environ)
+            env_full["MIRAGE_PROFILE"] = "full"
+            subprocess.run(
+                ["clang", "-O2", f"-fpass-plugin={plugin}", str(src), "-S", "-emit-llvm", "-o", str(full_ll)],
+                env=env_full,
+                check=True,
+            )
+            subprocess.run(["opt", "-passes=verify", str(full_ll), "-disable-output"], check=True)
+
+            out_base = subprocess.run([str(base_bin)], capture_output=True, text=True, check=True).stdout.strip()
+            out_bal = subprocess.run([str(bal_bin)], capture_output=True, text=True, check=True).stdout.strip()
+            self.assertEqual(out_base, out_bal)
+
+            report_lines = [json.loads(line) for line in bal_metrics.read_text("utf-8").strip().splitlines() if line.strip()]
+            metrics = report_lines[-1]
+            self.assertEqual(metrics["profile"], "balanced")
+            self.assertGreaterEqual(metrics["skipped_hot_loop_ops"], 12)
+            # Confirm transformed LL contains zero volatile spills inside indirect/transitive/shared/recursive definitions
+            ll_txt = bal_ll.read_text(encoding="utf-8")
+            for hot_fn in ("@indirect_hot_op", "@transitive_leaf", "@transitive_mid", "@shared_callee", "@rec_accum", "@mutual_a", "@mutual_b"):
+                m = re.search(rf"^define [^{{\n]*{re.escape(hot_fn)}\(.*?^\}}", ll_txt, flags=re.MULTILINE | re.DOTALL)
+                self.assertIsNotNone(m, msg=f"Missing definition for {hot_fn}")
+                assert m is not None
+                self.assertNotIn("store volatile", m.group(0), msg=f"{hot_fn} leaked volatile op in balanced mode")
+            # Meanwhile non-hot cold_caller SHOULD still receive entry-hoisted protection in balanced mode
+            m_cold = re.search(r"^define [^{\n]*@cold_caller\(.*?^\}", ll_txt, flags=re.MULTILINE | re.DOTALL)
+            self.assertIsNotNone(m_cold)
+            assert m_cold is not None
+            self.assertIn("store volatile", m_cold.group(0))
 
 
 if __name__ == "__main__":

@@ -563,6 +563,221 @@ class TestControlCenterAPI(unittest.TestCase):
         _, rep_raw, _ = self._req("/api/report?format=json", token=tok_b_aud, parse_json=False)
         self.assertNotIn(rid_a, rep_raw)
 
+    def test_oidc_jwks_rollover_boundary_and_adversarial_claims(self) -> None:
+        import concurrent.futures
+        from http.server import BaseHTTPRequestHandler
+
+        def _b64u(raw: bytes) -> str:
+            return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+        k1 = ec.generate_private_key(ec.SECP256R1())
+        k2 = ec.generate_private_key(ec.SECP256R1())
+        rsa_k = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+        def _ec_jwk(priv_k: ec.EllipticCurvePrivateKey, kid: str, *, use: str = "sig", alg: str = "ES256") -> dict:
+            pub = priv_k.public_key().public_numbers()
+            return {
+                "kty": "EC",
+                "crv": "P-256",
+                "kid": kid,
+                "alg": alg,
+                "use": use,
+                "x": _b64u(pub.x.to_bytes(32, "big")),
+                "y": _b64u(pub.y.to_bytes(32, "big")),
+            }
+
+        def _rsa_jwk(priv_k: rsa.RSAPrivateKey, kid: str) -> dict:
+            pn = priv_k.public_key().public_numbers()
+            return {
+                "kty": "RSA",
+                "kid": kid,
+                "alg": "RS256",
+                "use": "sig",
+                "n": _b64u(pn.n.to_bytes((pn.n.bit_length() + 7) // 8, "big")),
+                "e": _b64u(pn.e.to_bytes((pn.e.bit_length() + 7) // 8, "big")),
+            }
+
+        jwks_state = {"doc": {"keys": [_ec_jwk(k1, "ec-k1")]}}
+
+        class _JwksHandler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):  # noqa: A002,ANN001
+                return
+
+            def do_GET(self):  # noqa: N802
+                raw = json.dumps(jwks_state["doc"]).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        jwks_srv = ThreadingHTTPServer(("127.0.0.1", 0), _JwksHandler)
+        jwks_thread = threading.Thread(target=jwks_srv.serve_forever, daemon=True)
+        jwks_thread.start()
+
+        def _mint_es(priv_k: ec.EllipticCurvePrivateKey, kid: str, claims: dict, *, alg: str = "ES256") -> str:
+            hdr = _b64u(json.dumps({"alg": alg, "typ": "JWT", "kid": kid}).encode("utf-8"))
+            pl = _b64u(json.dumps(claims).encode("utf-8"))
+            der = priv_k.sign(f"{hdr}.{pl}".encode("ascii"), ec.ECDSA(hashes.SHA256()))
+            r_i, s_i = decode_dss_signature(der)
+            return f"{hdr}.{pl}.{_b64u(r_i.to_bytes(32, 'big') + s_i.to_bytes(32, 'big'))}"
+
+        def _mint_rsa(priv_k: rsa.RSAPrivateKey, kid: str, claims: dict) -> str:
+            hdr = _b64u(json.dumps({"alg": "RS256", "typ": "JWT", "kid": kid}).encode("utf-8"))
+            pl = _b64u(json.dumps(claims).encode("utf-8"))
+            sig = priv_k.sign(f"{hdr}.{pl}".encode("ascii"), padding.PKCS1v15(), hashes.SHA256())
+            return f"{hdr}.{pl}.{_b64u(sig)}"
+
+        prev_verifier = AUTH.oidc_verifier
+        try:
+            jwks_url = f"http://127.0.0.1:{jwks_srv.server_address[1]}/jwks.json"
+            # 1. Duplicate kid in JWKS must be rejected
+            with self.assertRaises(ValueError):
+                OidcJwtVerifier(
+                    jwks_json=json.dumps({"keys": [_ec_jwk(k1, "dup-kid"), _ec_jwk(k2, "dup-kid")]}),
+                    issuer="https://idp.rollover.test",
+                    audience="sc-api",
+                )
+
+            # 2. Live JWKS key rotation + concurrent request rollover
+            AUTH.oidc_verifier = OidcJwtVerifier(
+                jwks_url=jwks_url,
+                issuer="https://idp.rollover.test",
+                audience="sc-api",
+                role_claim="idp_roles",
+                org_claim="idp_org",
+                role_map={"corp-ops": "operator", "corp-read": "reader"},
+                org_map={"tenant-one": "org-1", "tenant-two": "org-2"},
+                accepted_algs=("ES256",),
+            )
+            now = time.time()
+            tok_k1 = _mint_es(
+                k1,
+                "ec-k1",
+                {
+                    "sub": "user-1",
+                    "idp_roles": ["corp-ops"],
+                    "idp_org": "tenant-one",
+                    "iss": "https://idp.rollover.test",
+                    "aud": "sc-api",
+                    "exp": now + 120,
+                },
+            )
+            self.assertEqual(self._req("/api/whoami", token=tok_k1)[0], 200)
+
+            # Rotate JWKS cleanly to include ec-k2 (with ec-k1 still temporarily valid for overlap window)
+            jwks_state["doc"] = {"keys": [_ec_jwk(k1, "ec-k1"), _ec_jwk(k2, "ec-k2")]}
+            tok_k2_org2 = _mint_es(
+                k2,
+                "ec-k2",
+                {
+                    "sub": "user-2",
+                    "idp_roles": ["corp-read"],
+                    "idp_org": "tenant-two",
+                    "iss": "https://idp.rollover.test",
+                    "aud": "sc-api",
+                    "exp": now + 120,
+                },
+            )
+
+            def _roll_worker(use_new: bool) -> int:
+                code, info, _ = self._req("/api/whoami", token=tok_k2_org2 if use_new else tok_k1)
+                if code != 200:
+                    return code
+                expected_org = "org-2" if use_new else "org-1"
+                return 200 if info.get("org_id") == expected_org else 500
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+                codes = list(pool.map(_roll_worker, [i % 2 == 0 for i in range(12)]))
+            self.assertEqual(codes, [200] * 12)
+
+            # Retire old ec-k1 from JWKS & verify old k1 JWT is rejected while k2 works
+            jwks_state["doc"] = {"keys": [_ec_jwk(k2, "ec-k2")]}
+            # Force fresh verifier pointing to updated JWKS (cache only stores keys already fetched)
+            AUTH.oidc_verifier._keys.clear()
+            self.assertEqual(self._req("/api/whoami", token=tok_k1)[0], 401)
+            self.assertEqual(self._req("/api/whoami", token=tok_k2_org2)[0], 200)
+
+            # 3. Untrusted headers cannot override verified role/org claims
+            hdr_req = urllib.request.Request(
+                f"http://127.0.0.1:{self.port}/api/whoami",
+                headers={
+                    "Authorization": f"Bearer {tok_k2_org2}",
+                    "X-Role": "admin",
+                    "X-Org-Id": "org-1",
+                    "X-Forwarded-User": "admin",
+                },
+                method="GET",
+            )
+            with urllib.request.urlopen(hdr_req) as resp:
+                who_hdr = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(who_hdr["role"], "reader")
+            self.assertEqual(who_hdr["org_id"], "org-2")
+            admin_spoof = urllib.request.Request(
+                f"http://127.0.0.1:{self.port}/api/users",
+                headers={"Authorization": f"Bearer {tok_k2_org2}", "X-Role": "admin"},
+                method="GET",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as admin_err:
+                urllib.request.urlopen(admin_spoof)
+            self.assertEqual(admin_err.exception.code, 403)
+
+            # 4. Malformed, oversized (>16KB), future-nbf, missing-exp, and disallowed-alg policy tests
+            future_nbf = _mint_es(
+                k2,
+                "ec-k2",
+                {"sub": "u", "idp_roles": ["corp-read"], "idp_org": "tenant-two", "iss": "https://idp.rollover.test", "aud": "sc-api", "nbf": now + 300, "exp": now + 600},
+            )
+            missing_exp = _mint_es(
+                k2,
+                "ec-k2",
+                {"sub": "u", "idp_roles": ["corp-read"], "idp_org": "tenant-two", "iss": "https://idp.rollover.test", "aud": "sc-api"},
+            )
+            oversized = _mint_es(
+                k2,
+                "ec-k2",
+                {"sub": "u", "idp_roles": ["corp-read"], "idp_org": "tenant-two", "iss": "https://idp.rollover.test", "aud": "sc-api", "exp": now + 120, "pad": "A" * 17000},
+            )
+            malformed = [
+                future_nbf,
+                missing_exp,
+                oversized,
+                "not!base64.not!base64.sig",
+                _b64u(b'{"alg":"ES256"}') + "." + _b64u(b'["list-not-dict"]') + "." + _b64u(b"0" * 64),
+            ]
+            for bt in malformed:
+                self.assertEqual(self._req("/api/whoami", token=bt)[0], 401)
+
+            # Explicit accepted_algs=("ES256",) rejects validly signed RS256 token even when RSA JWK exists in JWKS
+            AUTH.oidc_verifier = OidcJwtVerifier(
+                jwks_json=json.dumps({"keys": [_ec_jwk(k2, "ec-k2"), _rsa_jwk(rsa_k, "rsa-k1")]}),
+                issuer="https://idp.rollover.test",
+                audience="sc-api",
+                accepted_algs=("ES256",),
+            )
+            valid_but_disallowed_rs256 = _mint_rsa(
+                rsa_k,
+                "rsa-k1",
+                {"sub": "u", "org_id": "org-1", "role": "operator", "iss": "https://idp.rollover.test", "aud": "sc-api", "exp": now + 60},
+            )
+            self.assertEqual(self._req("/api/whoami", token=valid_but_disallowed_rs256)[0], 401)
+            # Also reject non-"sig" JWK usage (e.g., use="enc")
+            AUTH.oidc_verifier = OidcJwtVerifier(
+                jwks_json=json.dumps({"keys": [_ec_jwk(k2, "ec-enc", use="enc")]}),
+                issuer="https://idp.rollover.test",
+                audience="sc-api",
+            )
+            tok_enc_jwk = _mint_es(
+                k2,
+                "ec-enc",
+                {"sub": "u", "org_id": "org-1", "role": "operator", "iss": "https://idp.rollover.test", "aud": "sc-api", "exp": now + 60},
+            )
+            self.assertEqual(self._req("/api/whoami", token=tok_enc_jwk)[0], 401)
+        finally:
+            AUTH.oidc_verifier = prev_verifier
+            jwks_srv.shutdown()
+            jwks_srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1,7 +1,8 @@
-"""Automated statistical regression-threshold gate for SentinelCore benchmarks and formal checks."""
+"""Automated statistical regression-threshold gate & environment guard for SentinelCore benchmarks."""
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import sys
@@ -11,16 +12,37 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _check_sample_quality(entry: dict[str, Any], *, label: str) -> list[str]:
+    errs: list[str] = []
+    trials = int(entry.get("timing_trials", 0))
+    if trials < 30:
+        errs.append(f"{label} timing_trials={trials} < 30 minimum sample-quality requirement")
+    if not entry.get("behaviour_preserved") or not entry.get("all_trials_consistent"):
+        errs.append(f"{label} failed behaviour preservation or trial consistency")
+    for stat_key in ("baseline_timing_stats", "mirage_timing_stats"):
+        stats = entry.get(stat_key) or {}
+        raw = stats.get("raw_timings_ms")
+        if not isinstance(raw, list) or len(raw) != trials:
+            errs.append(f"{label} missing raw_timings_ms ({len(raw) if isinstance(raw, list) else 'none'} != {trials}) in {stat_key}")
+        if float(stats.get("median_ms") or 0.0) <= 0.0:
+            errs.append(f"{label} invalid non-positive median_ms in {stat_key}")
+    return errs
+
+
 def _statistical_overhead_gate(
     entry: dict[str, Any],
     *,
     label: str,
-    max_overhead_pct: float = 15.0,
+    stats_pair: tuple[str, str],
+    overhead_field: str,
+    max_overhead_pct: float,
+    hard_cap_pct: float,
+    min_abs_delta_ms: float,
 ) -> str | None:
-    """Enforce execution-time bound using 95% CI lower bound so sub-ms CLI launch jitter is not misflagged."""
-    base_stats = entry.get("baseline_timing_stats") or {}
-    mir_stats = entry.get("mirage_timing_stats") or {}
-    overhead_pct = float(entry.get("execution_time_overhead_pct", 999.0))
+    """Enforce overhead bound using Student-t 95% CI lower bound so tiny timing jitter is not misflagged."""
+    base_stats = entry.get(stats_pair[0]) or {}
+    mir_stats = entry.get(stats_pair[1]) or {}
+    overhead_pct = float(entry.get(overhead_field, 999.0))
     base_mean = float(base_stats.get("mean_ms") or entry.get("baseline_avg_ms") or 0.0)
     mir_mean = float(mir_stats.get("mean_ms") or entry.get("mirage_avg_ms") or 0.0)
     base_sd = float(base_stats.get("stdev_ms") or 0.0)
@@ -29,8 +51,8 @@ def _statistical_overhead_gate(
     mir_n = max(1, int(mir_stats.get("trials") or entry.get("timing_trials") or 1))
     delta_ms = mir_mean - base_mean
 
-    if overhead_pct > 50.0 and delta_ms > 1.0:
-        return f"{label} overhead {overhead_pct:+.2f}% (+{delta_ms:.2f}ms) exceeds +50.0% hard cap"
+    if overhead_pct > hard_cap_pct and delta_ms > 1.0:
+        return f"{label} ({overhead_field}) {overhead_pct:+.2f}% (+{delta_ms:.2f}ms) exceeds +{hard_cap_pct:.1f}% hard cap"
 
     if overhead_pct <= max_overhead_pct:
         return None
@@ -41,15 +63,53 @@ def _statistical_overhead_gate(
     ci95_low_pct = ((ci95_low_delta / base_mean) * 100.0) if base_mean > 0 else overhead_pct
 
     timing_source = str(entry.get("timing_source", ""))
-    if timing_source.startswith("subprocess_wall_median") and base_mean < 5.0 and delta_ms <= 0.5:
+    if (timing_source.startswith("subprocess_wall_median") or overhead_field == "wall_execution_time_overhead_pct") and base_mean < 5.0 and delta_ms <= 0.5:
         return None
 
-    if ci95_low_pct > max_overhead_pct and delta_ms > 0.25:
+    if ci95_low_pct > max_overhead_pct and delta_ms > min_abs_delta_ms:
         return (
-            f"{label} statistically significant regression: median {overhead_pct:+.2f}%, "
-            f"95% CI lower bound {ci95_low_pct:+.2f}% (> +{max_overhead_pct:.1f}%)"
+            f"{label} ({overhead_field}) statistically significant regression: "
+            f"median {overhead_pct:+.2f}%, 95% CI lower bound {ci95_low_pct:+.2f}% (> +{max_overhead_pct:.1f}%)"
         )
     return None
+
+
+def check_environment_compatibility(baseline_doc: dict[str, Any], current_doc: dict[str, Any]) -> list[str]:
+    """Reject benchmark comparisons across incompatible hardware/OS/compiler environments."""
+    bp = baseline_doc.get("provenance") or {}
+    cp = current_doc.get("provenance") or {}
+    mismatches: list[str] = []
+    for field in ("os", "machine", "clang_version", "llvm_version", "cpu_count"):
+        if bp.get(field) != cp.get(field):
+            mismatches.append(f"Incompatible benchmark provenance '{field}': baseline={bp.get(field)!r} vs current={cp.get(field)!r}")
+    return mismatches
+
+
+def compare_benchmarks(baseline_doc: dict[str, Any], current_doc: dict[str, Any]) -> list[str]:
+    """Compare two compatible benchmark snapshots and fail fast on environment mismatch or regressions."""
+    env_errs = check_environment_compatibility(baseline_doc, current_doc)
+    if env_errs:
+        return env_errs
+    errs = check_thresholds(current_doc)
+    base_bal = {
+        s["sample"]: s
+        for s in (baseline_doc.get("mirage", {}).get("selective_balanced_samples", []) + baseline_doc.get("mirage", {}).get("realistic_workloads", {}).get("balanced", []))
+    }
+    cur_bal = {
+        s["sample"]: s
+        for s in (current_doc.get("mirage", {}).get("selective_balanced_samples", []) + current_doc.get("mirage", {}).get("realistic_workloads", {}).get("balanced", []))
+    }
+    for name, cs in cur_bal.items():
+        if name not in base_bal:
+            continue
+        bs = base_bal[name]
+        b_mir = (bs.get("mirage_timing_stats") or {})
+        c_mir = (cs.get("mirage_timing_stats") or {})
+        b_mean = float(b_mir.get("mean_ms") or bs.get("mirage_avg_ms") or 0.0)
+        c_mean = float(c_mir.get("mean_ms") or cs.get("mirage_avg_ms") or 0.0)
+        if b_mean > 0 and c_mean > b_mean * 1.20 and (c_mean - b_mean) > 1.0:
+            errs.append(f"Baseline comparison regression on {name}: {b_mean:.3f}ms -> {c_mean:.3f}ms (> +20%)")
+    return errs
 
 
 def check_thresholds(data: dict[str, Any]) -> list[str]:
@@ -66,37 +126,77 @@ def check_thresholds(data: dict[str, Any]) -> list[str]:
     if not deobf.get("all_behaviours_preserved"):
         failures.append("40-kernel corpus behaviour check failed")
 
+    for s_full in mir.get("samples", []):
+        failures.extend(_check_sample_quality(s_full, label=f"sample:{s_full['sample']} (full)"))
+    for s_mat in mir.get("optimization_matrix", []):
+        failures.extend(_check_sample_quality(s_mat, label=f"matrix:{s_mat['sample']} ({s_mat.get('opt_level')})"))
+
     samples_bal = mir.get("selective_balanced_samples", [])
     if len(samples_bal) < 5:
         failures.append(f"Expected >=5 balanced individual samples, found {len(samples_bal)}")
     for s in samples_bal:
-        trials = int(s.get("timing_trials", 0))
-        if trials < 30:
-            failures.append(f"{s['sample']} balanced timing_trials={trials} < 30")
-        if not s.get("behaviour_preserved") or not s.get("all_trials_consistent"):
-            failures.append(f"{s['sample']} balanced behaviour/consistency failed")
-        err = _statistical_overhead_gate(s, label=f"sample:{s['sample']} (balanced)", max_overhead_pct=15.0)
-        if err:
-            failures.append(err)
+        lbl = f"sample:{s['sample']} (balanced)"
+        failures.extend(_check_sample_quality(s, label=lbl))
+        exec_err = _statistical_overhead_gate(
+            s,
+            label=lbl,
+            stats_pair=("baseline_timing_stats", "mirage_timing_stats"),
+            overhead_field="execution_time_overhead_pct",
+            max_overhead_pct=15.0,
+            hard_cap_pct=50.0,
+            min_abs_delta_ms=0.25,
+        )
+        if exec_err:
+            failures.append(exec_err)
+        wall_err = _statistical_overhead_gate(
+            s,
+            label=lbl,
+            stats_pair=("baseline_wall_timing_stats", "mirage_wall_timing_stats"),
+            overhead_field="wall_execution_time_overhead_pct",
+            max_overhead_pct=25.0,
+            hard_cap_pct=60.0,
+            min_abs_delta_ms=1.5,
+        )
+        if wall_err:
+            failures.append(wall_err)
         size_ov = float(s.get("binary_size_overhead_pct", 999.0))
         if size_ov > 25.0:
-            failures.append(f"{s['sample']} balanced binary size overhead {size_ov:+.2f}% exceeds +25.0% gate")
+            failures.append(f"{lbl} binary size overhead {size_ov:+.2f}% exceeds +25.0% gate")
 
     wl_bal = mir.get("realistic_workloads", {}).get("balanced", [])
     if len(wl_bal) < 3:
         failures.append(f"Expected >=3 realistic balanced workloads, found {len(wl_bal)}")
     for w in wl_bal:
-        trials = int(w.get("timing_trials", 0))
-        if trials < 30:
-            failures.append(f"{w['sample']} balanced timing_trials={trials} < 30")
-        err = _statistical_overhead_gate(w, label=f"workload:{w['sample']} (balanced)", max_overhead_pct=15.0)
-        if err:
-            failures.append(err)
+        lbl = f"workload:{w['sample']} (balanced)"
+        failures.extend(_check_sample_quality(w, label=lbl))
+        exec_err = _statistical_overhead_gate(
+            w,
+            label=lbl,
+            stats_pair=("baseline_timing_stats", "mirage_timing_stats"),
+            overhead_field="execution_time_overhead_pct",
+            max_overhead_pct=15.0,
+            hard_cap_pct=50.0,
+            min_abs_delta_ms=0.25,
+        )
+        if exec_err:
+            failures.append(exec_err)
+        wall_err = _statistical_overhead_gate(
+            w,
+            label=lbl,
+            stats_pair=("baseline_wall_timing_stats", "mirage_wall_timing_stats"),
+            overhead_field="wall_execution_time_overhead_pct",
+            max_overhead_pct=25.0,
+            hard_cap_pct=60.0,
+            min_abs_delta_ms=1.5,
+        )
+        if wall_err:
+            failures.append(wall_err)
         size_ov = float(w.get("binary_size_overhead_pct", 999.0))
         if size_ov > 25.0:
-            failures.append(f"{w['sample']} balanced binary size overhead {size_ov:+.2f}% exceeds +25.0% gate")
+            failures.append(f"{lbl} binary size overhead {size_ov:+.2f}% exceeds +25.0% gate")
 
     for wf in mir.get("realistic_workloads", {}).get("full", []):
+        failures.extend(_check_sample_quality(wf, label=f"workload:{wf['sample']} (full)"))
         size_ov = float(wf.get("binary_size_overhead_pct", 999.0))
         if size_ov > 35.0:
             failures.append(f"{wf['sample']} full binary size overhead {size_ov:+.2f}% exceeds +35.0% gate")
@@ -112,14 +212,24 @@ def check_thresholds(data: dict[str, Any]) -> list[str]:
 
 
 if __name__ == "__main__":
-    results_path = ROOT / "benchmarks" / "latest_results.json"
-    loaded = json.loads(results_path.read_text(encoding="utf-8"))
+    parser = argparse.ArgumentParser(description="SentinelCore benchmark regression & environment gate")
+    parser.add_argument("--results", type=Path, default=ROOT / "benchmarks" / "latest_results.json")
+    parser.add_argument("--compare", type=Path, default=None, help="Optional baseline benchmark JSON for cross-run comparison")
+    args = parser.parse_args()
+
+    loaded = json.loads(args.results.read_text(encoding="utf-8"))
     errs = check_thresholds(loaded)
+    if args.compare is not None:
+        base_doc = json.loads(args.compare.read_text(encoding="utf-8"))
+        errs.extend(compare_benchmarks(base_doc, loaded))
+        errs = list(dict.fromkeys(errs))
+
     summary = {
         "regression_gate_passed": not errs,
         "failures": errs,
         "workloads_checked": len(loaded.get("mirage", {}).get("realistic_workloads", {}).get("balanced", [])),
         "samples_checked": len(loaded.get("mirage", {}).get("selective_balanced_samples", [])),
+        "matrix_checked": len(loaded.get("mirage", {}).get("optimization_matrix", [])),
     }
     print(json.dumps(summary, indent=2))
     if errs:

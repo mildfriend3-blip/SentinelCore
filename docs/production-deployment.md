@@ -1,4 +1,4 @@
-# SentinelCore v1.5.1 Production Deployment & Recovery Guide
+# SentinelCore v1.5.2 Production Deployment & Recovery Guide
 
 This guide documents production configuration for **HalfLifeFS**, **Control Center Auth**, and **MirageCC**. Always verify TLS termination, key custody boundaries, and backup/recovery procedures before deploying outside local development.
 
@@ -41,6 +41,7 @@ This guide documents production configuration for **HalfLifeFS**, **Control Cent
    export SENTINELCORE_OIDC_JWKS_URL="https://idp.internal.example/.well-known/jwks.json"
    export SENTINELCORE_OIDC_ISSUER="https://idp.internal.example/"
    export SENTINELCORE_OIDC_AUDIENCE="sentinelcore-api"
+   export SENTINELCORE_OIDC_ALLOWED_ALGS="ES256,RS256"
    export SENTINELCORE_OIDC_ROLE_CLAIM="groups"
    export SENTINELCORE_OIDC_ORG_CLAIM="tenant"
    export SENTINELCORE_OIDC_CLAIM_MAP_JSON='{"roles":{"sec-admins":"admin","sec-ops":"operator"},"orgs":{"ext-acme":"acme"}}'

@@ -108,6 +108,10 @@ def _jwt_es256_sig_to_der(sig: bytes) -> bytes:
     return encode_dss_signature(r, s)
 
 
+SUPPORTED_JWT_ALGS = frozenset({"HS256", "RS256", "ES256"})
+MAX_JWT_BYTES = 16384
+
+
 class OidcJwtVerifier:
     """Strict stateless OIDC/JWT Bearer token verifier supporting HS256, RS256, and ES256 JWKS."""
 
@@ -123,6 +127,7 @@ class OidcJwtVerifier:
         org_claim: str = "org_id",
         role_map: dict[str, str] | None = None,
         org_map: dict[str, str] | None = None,
+        accepted_algs: tuple[str, ...] | list[str] | None = None,
     ) -> None:
         clean_issuer = (issuer or "").strip()
         clean_audience = (audience or "").strip()
@@ -130,6 +135,19 @@ class OidcJwtVerifier:
             raise ValueError("OIDC verifier requires non-empty 'issuer' and 'audience'")
         if not (hs256_secret or jwks_json or jwks_url):
             raise ValueError("OIDC verifier requires at least one key source (hs256_secret, jwks_json, or jwks_url)")
+
+        if accepted_algs is not None:
+            algs = tuple(str(a) for a in accepted_algs)
+            if not algs or any(a not in SUPPORTED_JWT_ALGS for a in algs):
+                raise ValueError(f"accepted_algs must be a non-empty subset of {sorted(SUPPORTED_JWT_ALGS)}")
+        else:
+            default_algs: list[str] = []
+            if jwks_json or jwks_url:
+                default_algs.extend(["RS256", "ES256"])
+            if hs256_secret:
+                default_algs.append("HS256")
+            algs = tuple(default_algs)
+        self.accepted_algs: frozenset[str] = frozenset(algs)
 
         validated_role_map: dict[str, str] | None = None
         if role_map is not None:
@@ -147,6 +165,7 @@ class OidcJwtVerifier:
         self.org_claim = (org_claim or "org_id").strip()
         self.role_map = validated_role_map
         self.org_map = {str(k): str(v) for k, v in org_map.items()} if org_map is not None else None
+        self._jwks_lock = threading.RLock()
         self._keys: dict[str, dict[str, Any]] = {}
         self._has_explicit_kids = False
         if jwks_json:
@@ -162,10 +181,11 @@ class OidcJwtVerifier:
         role_claim = os.environ.get("SENTINELCORE_OIDC_ROLE_CLAIM", "role")
         org_claim = os.environ.get("SENTINELCORE_OIDC_ORG_CLAIM", "org_id")
         claim_map_raw = os.environ.get("SENTINELCORE_OIDC_CLAIM_MAP_JSON")
+        allowed_algs_raw = os.environ.get("SENTINELCORE_OIDC_ALLOWED_ALGS")
 
         any_set = any(
             bool(v and v.strip())
-            for v in (hs, jwks_json, jwks_url, issuer, audience, claim_map_raw)
+            for v in (hs, jwks_json, jwks_url, issuer, audience, claim_map_raw, allowed_algs_raw)
         )
         if not any_set:
             return None
@@ -177,6 +197,10 @@ class OidcJwtVerifier:
             raise ValueError(
                 "Incomplete OIDC configuration: SENTINELCORE_OIDC_ISSUER and SENTINELCORE_OIDC_AUDIENCE are mandatory"
             )
+
+        accepted_algs: list[str] | None = None
+        if allowed_algs_raw and allowed_algs_raw.strip():
+            accepted_algs = [a.strip() for a in allowed_algs_raw.split(",") if a.strip()]
 
         role_map: dict[str, str] | None = None
         org_map: dict[str, str] | None = None
@@ -203,38 +227,53 @@ class OidcJwtVerifier:
             org_claim=org_claim,
             role_map=role_map,
             org_map=org_map,
+            accepted_algs=accepted_algs,
         )
 
     def _load_jwks(self, doc: dict[str, Any]) -> None:
         keys = doc.get("keys", [])
         if not isinstance(keys, list) or not keys:
             raise ValueError("JWKS document must include a non-empty 'keys' list")
+        new_keys: dict[str, dict[str, Any]] = {}
+        has_explicit = False
         for idx, k in enumerate(keys):
+            if not isinstance(k, dict):
+                raise ValueError("JWKS entries must be objects")
             raw_kid = k.get("kid")
-            if raw_kid:
-                self._has_explicit_kids = True
-                self._keys[str(raw_kid)] = k
+            if raw_kid is not None:
+                kid_str = str(raw_kid).strip()
+                if not kid_str:
+                    raise ValueError("Empty kid in JWKS")
+                if kid_str in new_keys:
+                    raise ValueError(f"Duplicate kid '{kid_str}' in JWKS")
+                has_explicit = True
+                new_keys[kid_str] = k
             else:
-                self._keys[f"_idx_{idx}"] = k
+                new_keys[f"_idx_{idx}"] = k
+        with self._jwks_lock:
+            self._has_explicit_kids = has_explicit
+            self._keys = new_keys
 
     def _resolve_jwk(self, kid: str | None) -> dict[str, Any] | None:
-        if kid:
-            clean_kid = str(kid)
-            if clean_kid in self._keys:
-                return self._keys[clean_kid]
-            if self.jwks_url:
-                with urllib.request.urlopen(self.jwks_url, timeout=3.0) as resp:
-                    self._load_jwks(json.loads(resp.read().decode("utf-8")))
+        with self._jwks_lock:
+            if kid:
+                clean_kid = str(kid)
                 if clean_kid in self._keys:
                     return self._keys[clean_kid]
-            return None
+            elif not self._has_explicit_kids and len(self._keys) == 1:
+                return next(iter(self._keys.values()))
 
-        # Reject missing kid if JWKS defines multiple keys or explicit kid entries
-        if self.jwks_url and not self._keys:
-            with urllib.request.urlopen(self.jwks_url, timeout=3.0) as resp:
-                self._load_jwks(json.loads(resp.read().decode("utf-8")))
-        if not self._has_explicit_kids and len(self._keys) == 1:
-            return next(iter(self._keys.values()))
+        if self.jwks_url:
+            try:
+                with urllib.request.urlopen(self.jwks_url, timeout=3.0) as resp:
+                    self._load_jwks(json.loads(resp.read().decode("utf-8")))
+            except Exception:
+                return None
+            with self._jwks_lock:
+                if kid:
+                    return self._keys.get(str(kid))
+                if not self._has_explicit_kids and len(self._keys) == 1:
+                    return next(iter(self._keys.values()))
         return None
 
     def map_claims(self, claims: dict[str, Any]) -> tuple[str, str, str] | None:
@@ -281,6 +320,8 @@ class OidcJwtVerifier:
         return sub, org_str, resolved_role
 
     def verify(self, token: str) -> dict[str, Any] | None:
+        if not isinstance(token, str) or len(token) > MAX_JWT_BYTES:
+            return None
         parts = token.split(".")
         if len(parts) != 3:
             return None
@@ -295,11 +336,13 @@ class OidcJwtVerifier:
         if hdr.get("crit"):
             return None
         typ = hdr.get("typ")
-        if typ is not None and str(typ).lower() not in ("jwt", "at+jwt"):
+        if typ is not None and (not isinstance(typ, str) or typ.lower() not in ("jwt", "at+jwt")):
             return None
 
         signing_input = f"{parts[0]}.{parts[1]}".encode("ascii")
         alg = hdr.get("alg")
+        if not isinstance(alg, str) or alg not in self.accepted_algs:
+            return None
         if alg == "HS256":
             if not self.hs256_secret:
                 return None

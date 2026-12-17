@@ -47,12 +47,55 @@ def compute_source_tree_sha256(root: Path) -> str:
     return hasher.hexdigest()
 
 
+def _detect_cpu_model() -> str:
+    try:
+        cpuinfo = Path("/proc/cpuinfo")
+        if cpuinfo.exists():
+            txt = cpuinfo.read_text(encoding="utf-8", errors="ignore")
+            for prefix in ("Model name", "model name", "Hardware", "Processor"):
+                for line in txt.splitlines():
+                    if line.startswith(prefix) and ":" in line:
+                        val = line.split(":", 1)[1].strip()
+                        if val:
+                            return val
+    except OSError:
+        pass
+    try:
+        out = subprocess.run(["lscpu"], capture_output=True, text=True, check=False)
+        if out.returncode == 0:
+            for line in out.stdout.splitlines():
+                if "Model name:" in line:
+                    return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor() or platform.machine()
+
+
+def _detect_llvm_version() -> str:
+    for cmd in (["llvm-config", "--version"], ["opt", "--version"]):
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            if proc.returncode == 0 and proc.stdout:
+                for line in proc.stdout.splitlines():
+                    if "version" in line.lower() or line.strip()[:1].isdigit():
+                        return line.strip()
+        except OSError:
+            continue
+    return "unknown"
+
+
 def collect_provenance(root: Path) -> dict[str, Any]:
     clang_ver = "unknown"
     try:
         proc = subprocess.run(["clang", "--version"], capture_output=True, text=True, check=False)
         if proc.returncode == 0 and proc.stdout:
             clang_ver = proc.stdout.splitlines()[0].strip()
+    except OSError:
+        pass
+
+    load_avg: list[float] | None = None
+    try:
+        load_avg = [round(x, 3) for x in os.getloadavg()]
     except OSError:
         pass
 
@@ -82,9 +125,12 @@ def collect_provenance(root: Path) -> dict[str, Any]:
     return {
         "os": platform.system(),
         "machine": platform.machine(),
+        "cpu_model": _detect_cpu_model(),
         "cpu_count": os.cpu_count(),
+        "load_average_1m_5m_15m": load_avg,
         "python_version": platform.python_version(),
         "clang_version": clang_ver,
+        "llvm_version": _detect_llvm_version(),
         "git_commit": git_sha or "unknown",
         "git_core_dirty": git_dirty,
         "source_tree_sha256": compute_source_tree_sha256(root),

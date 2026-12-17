@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -460,6 +461,156 @@ class TestKmsAndWormCompliance(unittest.TestCase):
                 self.assertTrue(chain_check["valid"])
                 self.assertTrue(chain_check["hmac_verified"])
                 restored.close()
+            finally:
+                if prev_audit_env is None:
+                    os.environ.pop("SENTINELCORE_AUDIT_KEY", None)
+                else:
+                    os.environ["SENTINELCORE_AUDIT_KEY"] = prev_audit_env
+
+    def test_hardened_kek_rotation_crash_checkpoints_concurrency_and_failures(self) -> None:
+        import concurrent.futures
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            audit_hex = generate_key().hex()
+            prev_audit_env = os.environ.get("SENTINELCORE_AUDIT_KEY")
+            os.environ["SENTINELCORE_AUDIT_KEY"] = audit_hex
+            try:
+                # 1. Real child-process termination (os._exit(137)) at every checkpoint stage
+                for stage in ("after_start", "after_record_1", "before_complete"):
+                    sdir = root / f"crash_{stage}"
+                    cpath = root / f"cp_{stage}.jsonl"
+                    k1_bytes = generate_key()
+                    k2_bytes = generate_key()
+                    k1 = KeyProvider(k1_bytes, KeyProviderInfo("explicit-k1", "mem://k1", False))
+                    k2 = KeyProvider(k2_bytes, KeyProviderInfo("explicit-k2", "mem://k2", False))
+                    eng = HalfLifeEngine(sdir, key_provider=k1, checkpoint_path=cpath)
+                    active_ids = [
+                        eng.create_record(f"a{i}", f"data-{i}".encode(), actor="ops")["record_id"]
+                        for i in range(3)
+                    ]
+                    erased_id = eng.create_record("e0", b"erased-secret", actor="ops")["record_id"]
+                    eng.destroy_record_key(erased_id, reason="expired", actor="ops")
+                    eng.close()
+
+                    child_code = f"""
+import os, sys
+sys.path.insert(0, {json.dumps(str(ENGINE_ROOT))})
+from encryption.key_provider import KeyProvider, KeyProviderInfo
+from core.engine import HalfLifeEngine
+k1 = KeyProvider(bytes.fromhex({json.dumps(k1_bytes.hex())}), KeyProviderInfo("explicit-k1", "mem://k1", False))
+k2 = KeyProvider(bytes.fromhex({json.dumps(k2_bytes.hex())}), KeyProviderInfo("explicit-k2", "mem://k2", False))
+eng = HalfLifeEngine({json.dumps(str(sdir))}, key_provider=k1, checkpoint_path={json.dumps(str(cpath))})
+def _crash(st):
+    if st == {json.dumps(stage)}:
+        os._exit(137)
+eng.rotate_kek(new_key_provider=k2, actor="crash-child", on_checkpoint=_crash)
+"""
+                    proc = subprocess.run([sys.executable, "-c", child_code], capture_output=True)
+                    self.assertEqual(proc.returncode, 137, msg=f"Stage {stage} did not crash with 137")
+
+                    # Unavailable target provider during resume must fail explicitly without losing records
+                    unavail_k2 = KeyProvider(k2_bytes, KeyProviderInfo("explicit-k2", "mem://k2", False))
+
+                    def _down(_dek: bytes, _aad: bytes = b"") -> tuple[bytes, bytes]:
+                        raise ConnectionError("Target KMS offline during recovery")
+
+                    unavail_k2.wrap_dek = _down  # type: ignore[method-assign]
+                    reopened = HalfLifeEngine(
+                        sdir,
+                        key_provider=k1,
+                        previous_key_providers={2: k2},
+                        checkpoint_path=cpath,
+                    )
+                    if stage != "before_complete":
+                        with self.assertRaises(ConnectionError):
+                            reopened.rotate_kek(new_key_provider=unavail_k2, actor="rec", resume=True)
+
+                    # All 3 active records readable mid-outage; erased record never becomes readable
+                    for idx, rid in enumerate(active_ids):
+                        self.assertEqual(reopened.read_record(rid, actor="ops"), f"data-{idx}".encode())
+                    with self.assertRaises(RecordExpiredError):
+                        reopened.read_record(erased_id, actor="ops")
+
+                    # Resume with healthy k2 succeeds idempotently
+                    res = reopened.rotate_kek(new_key_provider=k2, actor="rec", resume=True)
+                    self.assertTrue(res["resumed"])
+                    self.assertEqual(res["max_kek_version"], 2)
+                    self.assertEqual(res["total_rotated_in_cycle"], 3)
+                    self.assertTrue(reopened.audit.verify_chain()["valid"])
+                    reopened.close()
+
+                # 2. DB write failure + Audit-ledger failure + Inconsistent state row + Concurrent requests
+                sdir2 = root / "failures_and_conc"
+                cp2 = root / "cp_conc.jsonl"
+                k1 = KeyProvider(generate_key(), KeyProviderInfo("explicit-k1", "mem://k1", False))
+                k2 = KeyProvider(generate_key(), KeyProviderInfo("explicit-k2", "mem://k2", False))
+                k3 = KeyProvider(generate_key(), KeyProviderInfo("explicit-k3", "mem://k3", False))
+
+                class _FlakySink:
+                    sink_type = "flaky-test"
+                    is_independent = True
+                    location = "mem://flaky"
+
+                    def __init__(self) -> None:
+                        self.fail = False
+                        self.events: list[dict] = []
+
+                    def append(self, event: dict) -> None:
+                        if self.fail:
+                            raise RuntimeError("Checkpoint ledger unavailable")
+                        self.events.append(event)
+
+                    def fetch_all(self) -> list[dict]:
+                        return list(self.events)
+
+                    def exists(self) -> bool:
+                        return len(self.events) > 0
+
+                fsink = _FlakySink()
+                eng2 = HalfLifeEngine(sdir2, key_provider=k1, checkpoint_sink=fsink, strict_checkpoints=True)
+                ids2 = [eng2.create_record(f"x{i}", f"v-{i}".encode(), actor="ops")["record_id"] for i in range(3)]
+
+                # 2a. Database write failure via PRAGMA query_only = ON
+                eng2.conn.execute("PRAGMA query_only = ON;")
+                with self.assertRaises(sqlite3.OperationalError):
+                    eng2.rotate_kek(new_key_provider=k2, actor="secops")
+                eng2.conn.execute("PRAGMA query_only = OFF;")
+                for idx, rid in enumerate(ids2):
+                    self.assertEqual(eng2.read_record(rid, actor="ops"), f"v-{idx}".encode())
+
+                # 2b. Concurrent duplicate rotation requests (v1 -> v2 using k2)
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                    f1 = pool.submit(eng2.rotate_kek, k2, "thread-1")
+                    f2 = pool.submit(eng2.rotate_kek, k2, "thread-2")
+                    r_a, r_b = f1.result(), f2.result()
+                self.assertTrue(r_a.get("already_at_target") or r_b.get("already_at_target"))
+                self.assertEqual(max(r_a["max_kek_version"], r_b["max_kek_version"]), 2)
+
+                # 2c. Audit-ledger failure during KEK_ROTATED must fail rotation & recover idempotently
+                fsink.fail = True
+                with self.assertRaises(RuntimeError):
+                    eng2.rotate_kek(new_key_provider=k3, actor="secops")
+                row_f = eng2.conn.execute(
+                    "SELECT status, target_version FROM kek_rotations ORDER BY started_at DESC LIMIT 1"
+                ).fetchone()
+                self.assertEqual(row_f, ("FAILED", 3))
+
+                # 2d. Corrupt/inconsistent state row (wrong rotated_records=0) heals on resume once sink is up
+                eng2.conn.execute("UPDATE kek_rotations SET status = 'IN_PROGRESS', rotated_records = 0 WHERE target_version = 3")
+                eng2.conn.commit()
+                fsink.fail = False
+                res_k3 = eng2.rotate_kek(new_key_provider=k3, actor="secops", resume=True)
+                self.assertTrue(res_k3["resumed"])
+                self.assertEqual(res_k3["total_rotated_in_cycle"], 3)
+                final_state = eng2.conn.execute(
+                    "SELECT status, rotated_records FROM kek_rotations WHERE target_version = 3"
+                ).fetchone()
+                self.assertEqual(final_state, ("COMPLETED", 3))
+                for idx, rid in enumerate(ids2):
+                    self.assertEqual(eng2.read_record(rid, actor="auditor"), f"v-{idx}".encode())
+                self.assertTrue(eng2.audit.verify_chain()["valid"])
+                eng2.close()
             finally:
                 if prev_audit_env is None:
                     os.environ.pop("SENTINELCORE_AUDIT_KEY", None)

@@ -1,0 +1,75 @@
+# SentinelCore v1.5.2 — Independent Verification Package
+
+This document is the single entry point for an external engineer or security reviewer evaluating **SentinelCore** independently, separating **automated, reproducible CI/local evidence** from **external prerequisites still required before production sign-off**.
+
+---
+
+## 1. Reproducible Installation & End-to-End Verification
+
+```bash
+git clone https://github.com/mildfriend3-blip/SentinelCore.git
+cd SentinelCore
+
+# Build MirageCC LLVM pass plugin
+make -C mirage-engine
+
+# Option A: Initialize persistent master + HMAC audit keys cleanly outside data/
+python3 scripts/init_keys.py
+set -a && source ~/.config/sentinelcore/sentinelcore.env && set +a
+
+# Option B: Run full test suite + N=30 benchmark suite + Ed25519 manifest + regression gate
+./scripts/reproduce.sh
+
+# Verify local Ed25519 manifest, doc consistency, and GitHub Sigstore OIDC attestations
+./scripts/verify_release.sh
+```
+
+To verify CI-built artifacts directly against GitHub's OIDC Sigstore transparency log (`Linux/x86_64`, LLVM `21.1.8`, `z3`, `radare2`, live Vault `1.18.3`, and HTTPS Moto S3 Object Lock):
+
+```bash
+gh run download --repo mildfriend3-blip/SentinelCore --name sentinelcore-signed-benchmarks -D /tmp/sc-ci
+gh attestation verify /tmp/sc-ci/benchmarks/latest_results.json --repo mildfriend3-blip/SentinelCore
+gh attestation verify /tmp/sc-ci/docs/benchmark-report.md --repo mildfriend3-blip/SentinelCore
+python3 benchmarks/check_regressions.py --results /tmp/sc-ci/benchmarks/latest_results.json
+```
+
+---
+
+## 2. Architecture, Threat Model & Explicit Proof Boundaries
+
+- **System Architecture & Data Flows:** See [docs/architecture.md](architecture.md) (Mermaid topology connecting **HalfLifeFS**, **MirageCC**, **Control Center REST API**, **HashiCorp Vault Transit KMS**, and **S3 Object Lock**).
+- **Threat Model & Trust Boundaries:** See [docs/threat-model.md](threat-model.md) for protected assets, trust boundaries, adversary classes, and mitigations.
+- **Explicit Technical & Cryptographic Limitations (What SentinelCore Does NOT Claim):**
+  1. **No claim of "unbreakable obfuscation":** MirageCC is an experimental LLVM transformation research pass. Constant blinding blocks static literal scanning, yet 2-share masked constants remain symbolically recoverable once an analyst inspects live shares in memory or SMT (`Z3`).
+  2. **Formal validator scope boundary:** `mirage-engine/tests/test_llvm_formal_translation.py` + `Z3` proves Alive2-style IR refinement **only** on its supported **loop-free integer LLVM IR subset**. Arbitrary C/C++ or LLVM programs with loops, pointer aliasing, floating point, or external calls are outside that formal proof boundary.
+  3. **No claim of "guaranteed secure deletion against snapshots/host root":** `destroy_record_key()` proves local SQLite `PRAGMA secure_delete = ON` scrubbing, DEK zeroing (`secure_zero()`), and `InvalidTag` unwrap denial. With a local master key, pre-erasure VM/disk snapshots or a privileged root attacker retaining historical snapshots can still decrypt prior ciphertexts. Moving KEK custody to non-exportable Vault Transit / HSM mitigates host snapshot exposure but still relies on HSM/Vault unseal governance.
+  4. **Unsupported / Unverified Production Configurations:** Plaintext HTTP Vault/KMS endpoints over non-loopback hosts (blocked by `tls_transport.py`), un-proxied external Control Center binds (`SENTINELCORE_HOST != 127.0.0.1` without `SENTINELCORE_TLS_TERMINATED=1`), cross-environment benchmark comparisons (`check_regressions.py --compare` rejects OS/arch/CPU/LLVM mismatches), and un-configured OIDC deployments missing `issuer`/`audience`.
+
+---
+
+## 3. Authentication, Tenant Isolation & Key-Lifecycle Walkthrough
+
+| Surface | Implementation | Automated Tests |
+| --- | --- | --- |
+| OIDC / JWT (`ES256`, `RS256`, `HS256`) | RFC 7518 `64`-byte `R \|\| S` → ASN.1 DER `ES256`; mandatory `issuer`, `audience`, `sub`, `exp`, `nbf`; explicit `accepted_algs` policy; JWK `kty`/`crv`/`use`/`alg`/`kid` checks; duplicate-`kid` rejection; `>16KB` token bomb cap; explicit `role_map`/`org_map` ([`backend/auth.py`](../backend/auth.py)) | `backend/test_api.py` (`test_short_lived_tokens_revocation_and_oidc_jwt`, `test_oidc_jwks_rollover_boundary_and_adversarial_claims`) |
+| Token Expiry, Revocation & Header Spoof Immunity | `ttl_seconds` DB token expiry; `/api/users/revoke` (username & `jti`); spoofed `X-Role` / `X-Org-Id` / `X-Forwarded-User` ignored ([`backend/server.py`](../backend/server.py)) | `backend/test_api.py` (`test_adversarial_cross_tenant_isolation_boundaries`, `test_oidc_jwks_rollover_boundary_and_adversarial_claims`) |
+| Resumable KEK Rotation & Recovery | Persisted `kek_rotations` state, `previous_key_providers` fallback unwrapping, per-record commit checkpoints, idempotent concurrent handling, `KEK_ROTATION_FAILED` audit logging ([`halflife-engine/core/engine.py`](../halflife-engine/core/engine.py)) | `halflife-engine/tests/test_kms_and_worm.py` (`test_kek_rotation_...`, `test_interrupted_kek_rotation_...`, `test_hardened_kek_rotation_...` including child `os._exit(137)`, DB `query_only` write failure, audit sink failure, unavailable target KMS, erased-record safety, and backup/restore) |
+| MirageCC Balanced Call-Graph Protection | Loop depth (`LoopInfo`) + transitive multi-hop propagation + recursion/mutual-recursion cycle detection + conservative address-taken indirect call resolution ([`mirage-engine/llvm-pass/MiragePass.cpp`](../mirage-engine/llvm-pass/MiragePass.cpp)) | `mirage-engine/tests/test_mirage.py` (`test_default_profile_is_balanced`, `test_balanced_call_graph_edge_cases_and_llvm_verifier`, `opt -passes=verify`) |
+
+---
+
+## 4. Benchmark Methodology & Provenance Matrix
+
+- Every benchmark sample (`samples`, `selective_balanced_samples`, `realistic_workloads`, `optimization_matrix`) runs **`N=30` measured trials (+ 3 warmup)** and retains **`raw_timings_ms`**, median, mean, stdev, variance, IQR, and Student-t **95% CI**.
+- [`benchmarks/check_regressions.py`](../benchmarks/check_regressions.py) enforces minimum sample quality (`>=30` trials + raw sample array integrity), checks **execution time**, **wall time**, and **binary size** separately across all `5` balanced samples and `3` balanced workloads, triggers an automatic repeat-run confirmation on borderline balanced spikes (`run_benchmarks.py`), and rejects cross-environment comparisons (`--compare`) if OS, architecture, CPU model/count, or Clang/LLVM versions diverge.
+- **Dual-Environment Results:** See [`docs/benchmark-report.md`](benchmark-report.md) (local `Android/aarch64` committed snapshot) and [Live GitHub Pages Report](https://mildfriend3-blip.github.io/SentinelCore/benchmark-report.md) (CI `Linux/x86_64` + `Z3` + `radare2`, Sigstore-attested).
+
+---
+
+## 5. External Prerequisites Required Before Production Sign-Off
+
+The following items cannot be completed purely by local/Moto CI simulation and remain required operational gates prior to production use:
+
+1. **Live AWS S3 Object Lock Execution (`.github/workflows/aws-cloud-integration.yml`):** Provision a dedicated AWS test bucket with `COMPLIANCE` Object Lock + versioning, bind a least-privilege GitHub OIDC `AWS_ROLE_ARN` secret in repository settings, run `workflow_dispatch`, and archive `aws_s3_object_lock_evidence.json` + Attestation.
+2. **Production HA Vault & KMS Integration:** Validate `VaultTransitKeyProvider` against an HA Raft/Consul Vault cluster with auto-unseal, AppRole short-lived tokens, TLS pinning, and operational Vault down/recovery drills.
+3. **Independent Third-Party Security Review:** External code & deployment audit of [`backend/auth.py`](../backend/auth.py), [`halflife-engine/`](../halflife-engine/), and [`deploy/Caddyfile`](../deploy/Caddyfile).

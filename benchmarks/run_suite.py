@@ -133,7 +133,7 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
     )
 
     lines = [
-        "# SentinelCore v1.5.1 Reproducible Benchmark Report",
+        "# SentinelCore v1.5.2 Reproducible Benchmark Report",
         "",
         "Generated automatically by `python3 benchmarks/run_suite.py` with Ed25519 integrity manifest "
         "[benchmarks/latest_results.manifest.json](../benchmarks/latest_results.manifest.json) "
@@ -142,14 +142,14 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
         "",
         "## 1. Execution Environment & Cryptographic Provenance",
         f"- **Provenance Role:** {host_role}",
-        f"- **OS / Architecture:** `{prov['os']}` / `{prov['machine']}` (`{prov['cpu_count']}` logical CPUs)",
-        f"- **Compiler / Runtime:** `{prov['clang_version']}` | Python `{prov['python_version']}`",
+        f"- **OS / Architecture:** `{prov['os']}` / `{prov['machine']}` (`{prov.get('cpu_model', 'unknown')}`, `{prov['cpu_count']}` logical CPUs, load `{prov.get('load_average_1m_5m_15m')}`)",
+        f"- **Compiler / Runtime:** `{prov['clang_version']}` (`LLVM: {prov.get('llvm_version', 'unknown')}`) | Python `{prov['python_version']}`",
         f"- **Timestamp (UTC) / Git Commit:** `{prov['generated_at_utc']}` | `{prov['git_commit']}` (`git_core_dirty={prov['git_core_dirty']}`)",
         f"- **Source Tree SHA-256 (`source_tree_sha256`):** `{prov['source_tree_sha256']}`",
         f"- **CI Run ID:** `{prov.get('ci_run_id')}`",
         "",
         "## 2. Measurement Methodology & Timing Variance Disclosure",
-        "- **`subprocess_wall_median`**: 30 measured runs + 3 warmup runs discarded via Python `time.perf_counter()` around child execution for -O2 samples & realistic workloads (9+2 in opt-level matrix).",
+        "- **`subprocess_wall_median`**: 30 measured runs + 3 warmup runs discarded via Python `time.perf_counter()` across all -O2 samples, realistic workloads, and the `-O0/-O2/-O3` optimization matrix (with raw trial timings preserved in `latest_results.json` and automatic confirmation repeat-run on borderline balanced spikes).",
         "- **`internal_clock_monotonic`**: Measured via `clock_gettime(CLOCK_MONOTONIC)` inside the binary compute loop (excludes process startup; `wall_execution_time_overhead_pct` is always recorded alongside).",
         "- **Interpretation of Negative Deltas (No Speedup Claim):** Small negative `balanced` percentages (e.g., `-2.33%`, `-0.94%`, `-3.16%`) reflect run-to-run timing measurement noise/jitter within stdev, not an optimization speedup over un-obfuscated code.",
         "- **Profile Comparison (`full` vs `balanced`)**: `full` applies constant blinding + uniform MBA across functions; `balanced` uses LLVM `DominatorTree` + `LoopInfo` + inter-procedural callsite heat analysis to skip hot-loop MBA (`loopDepth > 0` / loop callees) and skip per-call volatile constant spills inside hot-loop callees while retaining entry-hoisted constant blinding in callers and non-loop CFG transforms.",

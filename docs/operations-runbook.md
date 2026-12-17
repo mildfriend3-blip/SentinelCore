@@ -12,6 +12,7 @@ Before exposing `backend/server.py` outside loopback development:
    - Set `SENTINELCORE_PRODUCTION=1`.
    - Configure `VAULT_ADDR` (`https://...`) or `SENTINELCORE_KMS_URL` (`https://...`) plus `SENTINELCORE_KMS_CA`.
    - Unset `SENTINELCORE_MASTER_KEY` and `SENTINELCORE_KEY_PATH` (forbidden in production mode by `resolve_key_provider()`).
+   - `require_tls=True` rejects plaintext HTTP even if `SENTINELCORE_ALLOW_INSECURE_HTTP=1` is set; that override cannot weaken strict-mode KMS/Vault transport.
 2. **External Immutable Audit Sink:**
    - Configure remote TLS checkpointing or AWS S3 Object Lock (`S3ObjectLockCheckpointSink`, `COMPLIANCE` mode, `require_tls=True`). Co-located local checkpoint paths are rejected when `SENTINELCORE_PRODUCTION=1`.
 3. **OIDC Authentication & TLS Proxy:**

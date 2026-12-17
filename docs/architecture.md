@@ -1,4 +1,4 @@
-# SentinelCore v1.6.0 Architecture
+# SentinelCore v2.0.0-rc.1 Architecture
 
 SentinelCore pairs a cryptographic data-retention and tamper-evident audit platform (**HalfLifeFS**) with an experimental LLVM code-transformation research platform (**MirageCC**) behind a multi-tenant, RBAC/OIDC-authenticated **Control Center**:
 

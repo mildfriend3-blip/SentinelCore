@@ -56,8 +56,8 @@ class TestBenchmarkDocConsistency(unittest.TestCase):
         self.assertEqual(check_thresholds(clean), [])
 
         other_env = copy.deepcopy(clean)
-        other_env["provenance"]["os"] = "Linux"
-        other_env["provenance"]["machine"] = "x86_64"
+        other_env["provenance"]["os"] = "Darwin" if clean["provenance"].get("os") == "Linux" else "Linux"
+        other_env["provenance"]["machine"] = "arm64" if clean["provenance"].get("machine") == "x86_64" else "x86_64"
         self.assertGreaterEqual(len(check_environment_compatibility(clean, other_env)), 2)
 
         regressed = copy.deepcopy(clean)

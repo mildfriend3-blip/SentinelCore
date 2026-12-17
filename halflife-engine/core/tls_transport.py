@@ -49,7 +49,11 @@ def build_client_ssl_context(
     client_key: str | Path | None = None,
 ) -> ssl.SSLContext:
     """Create a strict TLS >=1.2 client SSLContext with CA verification and optional mTLS client cert."""
-    ctx = ssl.create_default_context(cafile=str(ca_file) if ca_file else None)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    if ca_file:
+        ctx.load_verify_locations(cafile=str(ca_file))
+    else:
+        ctx.load_default_certs(ssl.Purpose.SERVER_AUTH)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.check_hostname = True
     ctx.verify_mode = ssl.CERT_REQUIRED

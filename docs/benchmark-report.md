@@ -7,8 +7,8 @@ Verify local manifest integrity anytime with `./scripts/verify_release.sh` or `p
 - **Provenance Role:** Local Developer/Device Reproduction Snapshot (`ci_run_id=null` — run CI Pages artifact for `Linux/x86_64` + Z3/radare2)
 - **OS / Architecture:** `Android` / `aarch64` (`8` logical CPUs)
 - **Compiler / Runtime:** `clang version 21.1.8` | Python `3.14.10`
-- **Timestamp (UTC) / Git Commit:** `2026-12-17T03:32:43Z` | `faefbb198c087099c72acc7344ad6b0f91c3a7f5` (`git_core_dirty=False`)
-- **Source Tree SHA-256 (`source_tree_sha256`):** `5d116ad89ed15ad7f9654f836efd0170e314e993d081a855aae9ea73fc928eaa`
+- **Timestamp (UTC) / Git Commit:** `2026-12-17T03:37:30Z` | `59b969c5ca0ec2f0c2dca0987cea232f133fb8e8` (`git_core_dirty=False`)
+- **Source Tree SHA-256 (`source_tree_sha256`):** `c3a4687e3cd0499c42419dbb2b3bfa18b8f6998deba83432729149fdf085ac1d`
 - **CI Run ID:** `None`
 
 ## 2. Measurement Methodology & Timing Variance Disclosure
@@ -23,32 +23,32 @@ Verify local manifest integrity anytime with `./scripts/verify_release.sh` or `p
 
 | Plaintext Bytes | Ciphertext Bytes | Encrypt (ms) | Decrypt (ms) | Erase & Verify (ms) | Verified |
 | --- | --- | --- | --- | --- | --- |
-| 256 | 272 | 20.66 | 4.19 | 10.888 | True |
-| 4096 | 4112 | 9.812 | 6.754 | 13.448 | True |
-| 65536 | 65552 | 13.622 | 7.995 | 25.562 | True |
+| 256 | 272 | 7.596 | 3.509 | 6.634 | True |
+| 4096 | 4112 | 5.211 | 3.176 | 6.402 | True |
+| 65536 | 65552 | 5.801 | 3.319 | 6.27 | True |
 
 ## 4. MirageCC -O2 Micro-Samples (`full` N=15 vs `balanced` N=9) & Realistic Workloads (`N=7`)
 - **All Measured Trials Consistent & Exact Output Preserved:** `True`
 
 | Sample | Timing Method | Full Overhead % | Balanced Overhead % | Skipped Hot Ops (`balanced`) | Full Wall % | Full IQR / Stdev (ms) | Binary Size Overhead % |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `crc_checksum.c` | `subprocess_wall_median (N=15 measured, 2 warmup)` | `+7.00%` | `+15.83%` | `14` | `+7.00%` | 2.807 / 3.681 | `+5.48%` |
-| `license_verify.c` | `subprocess_wall_median (N=15 measured, 2 warmup)` | `+0.05%` | `+4.94%` | `1` | `+0.05%` | 4.456 / 2.888 | `+3.56%` |
-| `quicksort_bench.c` | `subprocess_wall_median (N=15 measured, 2 warmup)` | `-6.53%` | `-8.05%` | `14` | `-6.53%` | 3.001 / 2.236 | `+8.09%` |
-| `sub_overflow_edge.c` | `subprocess_wall_median (N=15 measured, 2 warmup)` | `-6.57%` | `-17.20%` | `0` | `-6.57%` | 5.112 / 4.229 | `+10.20%` |
-| `xorshift_cipher.c` | `internal_clock_monotonic (N=15 measured, 2 warmup)` | `+174.79%` | `-4.87%` | `13` | `+108.27%` | 1.385 / 1.49 | `+8.64%` |
+| `crc_checksum.c` | `subprocess_wall_median (N=15 measured, 2 warmup)` | `+8.41%` | `+9.98%` | `14` | `+8.41%` | 0.463 / 0.306 | `+5.48%` |
+| `license_verify.c` | `subprocess_wall_median (N=15 measured, 2 warmup)` | `+1.27%` | `-29.57%` | `1` | `+1.27%` | 0.464 / 0.315 | `+3.56%` |
+| `quicksort_bench.c` | `subprocess_wall_median (N=15 measured, 2 warmup)` | `+5.23%` | `+14.82%` | `14` | `+5.23%` | 1.37 / 0.876 | `+8.09%` |
+| `sub_overflow_edge.c` | `subprocess_wall_median (N=15 measured, 2 warmup)` | `-6.29%` | `+19.49%` | `0` | `-6.29%` | 5.572 / 3.401 | `+10.20%` |
+| `xorshift_cipher.c` | `internal_clock_monotonic (N=15 measured, 2 warmup)` | `+180.75%` | `+113.35%` | `13` | `+135.59%` | 25.191 / 17.082 | `+8.64%` |
 
 ### Realistic Multi-Function Crypto/Compute Workloads (`internal_clock_monotonic`, `N=7`)
 
 | Workload | Baseline Median (ms) | Full Overhead % | Balanced Overhead % | Skipped Hot Ops (`balanced`) | Constant Blinds |
 | --- | --- | --- | --- | --- | --- |
-| `matrix_convolve.c` | 22.689 | `+117.28%` | `-1.24%` | `45` | `8` |
-| `sha256_merkle_batch.c` | 25.184 | `+111.58%` | `-0.06%` | `48` | `8` |
-| `spn_stream_cipher.c` | 15.299 | `+13.13%` | `+5.56%` | `40` | `7` |
+| `matrix_convolve.c` | 21.15 | `+127.96%` | `+0.11%` | `45` | `8` |
+| `sha256_merkle_batch.c` | 52.005 | `+49.29%` | `-0.88%` | `48` | `8` |
+| `spn_stream_cipher.c` | 13.876 | `+22.54%` | `-0.94%` | `40` | `7` |
 
 ## 5. 40-Kernel Reverse-Engineering, Constant Blinding & CFG Validation
 - **40-Kernel Behaviour Preserved:** `True`
-- **Stripped ELF (`-s`) Machine Instruction / Bool-Arith Expansion:** `+95.91%` / `+340.97%`
+- **Stripped ELF (`-s`) Machine Instruction / Bool-Arith Expansion:** `+95.87%` / `+341.14%`
 - **Stripped Object Native Basic-Block Expansion / McCabe Delta:** `+86.67%` / `+0.05`
 - **CFG Ground-Truth Validation vs `LLVM opt -passes=dot-cfg`:** LLVM `.dot` BB expansion `+129.26%` | MAE delta `1.95` BBs | Pearson `r=0.968` across 80 IR/native pairs
 - **40-Kernel Constant Exposure Audit (`25` kernels with hex literals):** `0/50` recovered (`0.0` exposure rate after entry-hoisted XOR blinding)

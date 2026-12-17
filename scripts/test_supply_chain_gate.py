@@ -36,6 +36,11 @@ class TestSupplyChainSecurityGate(unittest.TestCase):
             sec_errs = scan_secrets(root)
             self.assertTrue(any("aws-access-key" in e for e in sec_errs), msg=sec_errs)
 
+            tls_src = src_dir / "tls.py"
+            tls_src.write_text("import ssl\\nctx = ssl.create_default_context()\\n", encoding="utf-8")
+            sast_errs = __import__("security_scan").scan_python_sast(root)
+            self.assertTrue(any("legacy TLS" in e for e in sast_errs), msg=sast_errs)
+
             report = run_security_scan(root, require_sbom=True)
             self.assertFalse(report["security_scan_passed"])
             gate = evaluate_release_gate(

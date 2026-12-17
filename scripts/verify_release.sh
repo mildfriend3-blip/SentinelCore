@@ -19,7 +19,7 @@ if command -v gh >/dev/null 2>&1; then
   if gh run download --repo mildfriend3-blip/SentinelCore --branch release/v2.0.0-hardening --name sentinelcore-signed-benchmarks -D "$TMP_DIR"; then
     gh attestation verify "$TMP_DIR/benchmarks/latest_results.json" --repo mildfriend3-blip/SentinelCore
     gh attestation verify "$TMP_DIR/docs/benchmark-report.md" --repo mildfriend3-blip/SentinelCore
-    if gh run download --repo mildfriend3-blip/SentinelCore --name sentinelcore-sbom -D "$TMP_DIR"; then
+    if gh run download --repo mildfriend3-blip/SentinelCore --branch release/v2.0.0-hardening --name sentinelcore-sbom -D "$TMP_DIR"; then
       gh attestation verify "$TMP_DIR/sbom.cdx.json" --repo mildfriend3-blip/SentinelCore
     fi
     echo "GitHub OIDC Sigstore provenance verified cleanly."

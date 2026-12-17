@@ -31,7 +31,7 @@ flowchart LR
 ```mermaid
 flowchart TD
     Internet["Untrusted Network / Tenant Requests"] -->|"Boundary 1: External TLS Proxy + Caddy Headers"| API["Control Center API (127.0.0.1 / TLS Terminated)"]
-    API -->|"Boundary 2: OIDC JWT + No Redirect JWKS + SSRF Block"| Tenant["Isolated Tenant Context (org_id)"]
+    API -->|"Boundary 2: OIDC JWT + IP-Pinned JWKS + SSRF Block"| Tenant["Isolated Tenant Context (org_id)"]
     Tenant -->|"Boundary 3: SENTINELCORE_PRODUCTION=1"| NonExpKMS["Non-Exportable External KMS / Vault (Zero In-Process KEK)"]
     API -->|"Boundary 4: Pipeline Supply Chain"| CI["SHA-Pinned Workflows + CodeQL + pip-audit + CycloneDX SBOM + Sigstore"]
     Snapshot["Pre-Erasure Disk/VM Snapshot Boundary"] -.->|"Mitigated by External KMS Revocation, Not Retroactive on Local KEK"| ScrubNote["Live DB Erasure Verified (verify_deletion)"]
@@ -45,4 +45,4 @@ flowchart TD
 - **MirageCC (`mirage-engine/`)** — See [docs/formal-verification.md](formal-verification.md) and [docs/benchmark-methodology.md](benchmark-methodology.md).
   - `libMirageCC.so` supports `GlobalAlias` + `stripPointerCasts()` resolution (`resolveDirectCallee`), `switch` CFG preservation, `LoopInfo`/callgraph heat analysis (`MIRAGE_PROFILE=balanced|full`), `isIndirectTargetCompatible`, fail-closed Alive2-style Z3 translation proofs (`fadd`/`ptr`/`gep`/`atomicrmw` -> `unsupported_ir`), and `-fsanitize=undefined` + `minimize_failing_case()` ddmin fuzzing.
 - **Control Center & Supply Chain (`backend/`, `dashboard/`, `.github/`)** — See [docs/operations-runbook.md](operations-runbook.md), [SECURITY.md](../SECURITY.md), and [docs/limitations.md](limitations.md).
-  - Enforces JWKS SSRF/redirect/size caps (`validate_jwks_url`, `_NoRedirectHandler`, `MAX_JWKS_BYTES`), `SlidingWindowRateLimiter` (`429 RATE_LIMITED`), `redact_sensitive_text()`, `.is_relative_to()` path traversal blocking, `/api/dependencies` & `/api/operations`, SHA-pinned CI workflows with CodeQL + `pip-audit` + CycloneDX SBOM (`sbom.cdx.json`) + OIDC Sigstore provenance attestations.
+  - Enforces JWKS SSRF/redirect/size caps (`_resolve_jwks_target`, IP-pinned `_fetch_jwks_document`, `MAX_JWKS_BYTES`), `SlidingWindowRateLimiter` (`429 RATE_LIMITED`), `redact_sensitive_text()`, `.is_relative_to()` path traversal blocking, `/api/dependencies` & `/api/operations`, SHA-pinned CI workflows with CodeQL + `pip-audit` + CycloneDX SBOM (`sbom.cdx.json`) + OIDC Sigstore provenance attestations.

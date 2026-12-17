@@ -6,7 +6,7 @@ This document reviews SentinelCore's security boundaries across authentication, 
 
 ## 0. v2.0.0 Candidate Update — JWKS Egress
 
-The release-candidate branch replaces hostname-based JWKS fetching with fail-closed DNS resolution and IP-pinned TCP connections. Every resolved address is validated; mixed public/private answers and DNS failures are rejected. HTTPS continues to validate the original hostname through SNI and certificate verification. Redirects are rejected, response bodies remain bounded, and TLS is explicitly restricted to TLS 1.2 or newer. Focused regression tests are included in CI.
+The release-candidate branch replaces hostname-based JWKS fetching with fail-closed DNS resolution and IP-pinned TCP connections. Every resolved address is validated; mixed public/private answers and DNS failures are rejected. HTTPS continues to validate the original hostname through SNI and certificate verification. Redirects are rejected, response bodies remain bounded, and TLS is explicitly restricted to TLS 1.2 or newer. Eleven focused regression tests are included in CI.
 
 This is a code-level hardening change, not an independent security audit. The complete CI result for the candidate and all external production gates must be reviewed before final release.
 

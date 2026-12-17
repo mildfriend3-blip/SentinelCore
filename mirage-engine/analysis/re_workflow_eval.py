@@ -781,7 +781,7 @@ def evaluate_re_workflows() -> dict[str, Any]:
     )
 
     return {
-        "evaluation": "MirageCC v1.4 Reverse-Engineering Workflow & De-obfuscation Oracle",
+        "evaluation": "MirageCC v1.5 Reverse-Engineering Workflow & De-obfuscation Oracle",
         "corpus_size": len(corpus_cfg_rows),
         "native_stripped_cfg_summary": {
             "avg_stripped_object_bb_expansion_pct": avg_bb_exp,

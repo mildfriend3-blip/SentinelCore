@@ -1,4 +1,4 @@
-# SentinelCore v1.4 — Research Methodology & Empirical Results
+# SentinelCore v1.5 — Research Methodology & Empirical Results
 
 ## 1. Abstract
 SentinelCore pairs a cryptographic data-retention & tamper-evident audit engine (**HalfLifeFS**) with an experimental LLVM 21 code-transformation research platform (**MirageCC**) behind a multi-tenant REST control plane:
@@ -12,7 +12,7 @@ SentinelCore pairs a cryptographic data-retention & tamper-evident audit engine 
 
 ### 2.2 MirageCC Evaluation
 1. **Formal IR Translation Validation & Fuzz Equivalence (`test_llvm_formal_translation.py`, `test_llvm_ir_semantics.py`, `fuzz_equivalence.py`):** Verifies fail-closed Alive2-style Z3 refinement AND target path coverage (`base_defined => mir_defined & base_ret == mir_ret`, failing closed with `solver_timeout` on any Z3 `unknown`, rejecting dropped target branches and injected poison bugs) across the restricted loop-free integer IR subset and compiled scalar corpus kernels, alongside 100-pair differential fuzzing (`-O0`..`-O3`) for loops/pointers.
-2. **Reconciled Multi-Profile & Cross-Architecture Benchmarks (`run_benchmarks.py`):** Evaluates `full` vs `balanced` across 5 micro-samples (`N=15`/`N=9`) AND 3 realistic multi-function workloads (`sha256_merkle_batch.c`, `spn_stream_cipher.c`, `matrix_convolve.c`, `internal_clock_monotonic`, `N=7`). Local `Android/aarch64` snapshots and CI `Linux/x86_64` Pages artifacts explicitly preserve separate provenance metadata.
+2. **Reconciled Multi-Profile & Cross-Architecture Benchmarks (`run_benchmarks.py`, `check_regressions.py`):** Evaluates `full` vs `balanced` across 5 micro-samples (`N=15`/`N=9`) AND 3 realistic multi-function workloads (`sha256_merkle_batch.c`, `spn_stream_cipher.c`, `matrix_convolve.c`, `internal_clock_monotonic`, **`N=30` + 3 warmup** reporting `median`, `mean`, `stdev`, and `95% CI`) guarded by automated CI regression thresholds (`balanced <= +15%`). Local `Android/aarch64` snapshots and CI `Linux/x86_64` Pages artifacts explicitly preserve separate provenance metadata.
 3. **40-Kernel RE Workflow, Compiler & Radare2 Cross-Validation (`re_workflow_eval.py`, `sync_docs.py`, `test_doc_consistency.py`):**
    - Validates stripped-object native CFG recovery (`llvm-objdump`) against BOTH LLVM compiler `.dot` ground truth (`opt -passes=dot-cfg`) AND independent `radare2` disassembly (`aflj`/`agj` MAE + Pearson `r`) on `ubuntu-latest` CI hosts.
    - Measures 40-kernel constant exposure after two-share XOR blinding alongside Z3 formal translation equivalence + share recovery (`blinded_shares_z3_recovered`) and SSA MBA pattern-oracle hits.

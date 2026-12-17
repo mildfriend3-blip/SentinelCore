@@ -106,6 +106,7 @@ jobs:
           python3 benchmarks/run_suite.py >/dev/null
           cat docs/benchmark-report.md
           python3 benchmarks/test_doc_consistency.py
+          python3 benchmarks/check_regressions.py
           python3 benchmarks/verify_artifact.py
           python3 scripts/demo.py
 

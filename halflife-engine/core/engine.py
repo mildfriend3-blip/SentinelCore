@@ -146,13 +146,17 @@ class HalfLifeEngine:
                     wrap_nonce BLOB,
                     wrapped_dek BLOB,
                     dek_sha256_prefix TEXT NOT NULL,
-                    destroyed INTEGER NOT NULL DEFAULT 0
+                    destroyed INTEGER NOT NULL DEFAULT 0,
+                    kek_version INTEGER NOT NULL DEFAULT 1
                 );
                 """
             )
             cols = {r[1] for r in self.conn.execute("PRAGMA table_info(records)").fetchall()}
             if "org_id" not in cols:
                 self.conn.execute("ALTER TABLE records ADD COLUMN org_id TEXT NOT NULL DEFAULT 'default'")
+            kcols = {r[1] for r in self.conn.execute("PRAGMA table_info(keystore)").fetchall()}
+            if "kek_version" not in kcols:
+                self.conn.execute("ALTER TABLE keystore ADD COLUMN kek_version INTEGER NOT NULL DEFAULT 1")
             for p in DEFAULT_POLICIES.values():
                 self.conn.execute(
                     """
@@ -290,8 +294,8 @@ class HalfLifeEngine:
             )
             self.conn.execute(
                 """
-                INSERT INTO keystore (record_id, wrap_nonce, wrapped_dek, dek_sha256_prefix, destroyed)
-                VALUES (?, ?, ?, ?, 0)
+                INSERT INTO keystore (record_id, wrap_nonce, wrapped_dek, dek_sha256_prefix, destroyed, kek_version)
+                VALUES (?, ?, ?, ?, 0, 1)
                 """,
                 (record_id, wrap_nonce, wrapped_dek, dek_prefix),
             )
@@ -420,6 +424,85 @@ class HalfLifeEngine:
                 org_id=rec["org_id"],
             )
             return self.get_record(record_id)
+
+    def rotate_kek(
+        self,
+        new_key_provider: KeyProvider | None = None,
+        actor: str = "system",
+    ) -> dict[str, Any]:
+        """Rotate KEK across all active (non-destroyed) records without re-encrypting payloads."""
+        with self._lock:
+            rows = self.conn.execute(
+                """
+                SELECT r.record_id, r.policy_id, r.org_id, k.wrap_nonce, k.wrapped_dek, k.kek_version
+                FROM records r
+                JOIN keystore k ON r.record_id = k.record_id
+                WHERE k.destroyed = 0 AND r.status = 'ACTIVE'
+                ORDER BY r.created_at ASC
+                """
+            ).fetchall()
+
+            old_provider = self.key_provider
+            target_provider = new_key_provider or old_provider
+            in_place_vault = (
+                new_key_provider is None
+                and hasattr(old_provider, "rotate_key")
+                and hasattr(old_provider, "rewrap_dek")
+            )
+            if new_key_provider is None and not in_place_vault:
+                raise ValueError("Provide new_key_provider or use a KeyProvider supporting in-place rotate_key()")
+
+            if in_place_vault:
+                old_provider.rotate_key()
+
+            rewrapped: list[tuple[bytes, bytes, int, str]] = []
+            max_ver = 1
+            for rec_id, policy_id, _org_id, w_nonce, w_dek, k_ver in rows:
+                aad = self._aad(rec_id, policy_id)
+                next_ver = int(k_ver) + 1
+                if in_place_vault:
+                    new_nonce, new_wrapped = old_provider.rewrap_dek(w_nonce, w_dek, aad)
+                else:
+                    dek_buf = bytearray(old_provider.unwrap_dek(w_nonce, w_dek, aad))
+                    try:
+                        new_nonce, new_wrapped = target_provider.wrap_dek(bytes(dek_buf), aad)
+                    finally:
+                        secure_zero(dek_buf)
+                max_ver = max(max_ver, next_ver)
+                rewrapped.append((new_nonce, new_wrapped, next_ver, rec_id))
+
+            for new_nonce, new_wrapped, next_ver, rec_id in rewrapped:
+                self.conn.execute(
+                    """
+                    UPDATE keystore
+                    SET wrap_nonce = ?, wrapped_dek = ?, kek_version = ?
+                    WHERE record_id = ? AND destroyed = 0
+                    """,
+                    (new_nonce, new_wrapped, next_ver, rec_id),
+                )
+            self.conn.commit()
+
+            self.key_provider = target_provider
+            self._kek = getattr(target_provider, "_master_key", None) and target_provider.kek or b""
+
+            self.audit.append(
+                "KEK_ROTATED",
+                "keystore",
+                actor,
+                {
+                    "old_provider_type": old_provider.info.provider_type,
+                    "new_provider_type": target_provider.info.provider_type,
+                    "rotated_records": len(rewrapped),
+                    "max_kek_version": max_ver,
+                },
+                org_id="default",
+            )
+            return {
+                "rotated_records": len(rewrapped),
+                "old_provider_type": old_provider.info.provider_type,
+                "new_provider_type": target_provider.info.provider_type,
+                "max_kek_version": max_ver,
+            }
 
     def destroy_record_key(
         self,

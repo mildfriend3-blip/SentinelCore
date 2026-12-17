@@ -1,4 +1,4 @@
-# SentinelCore v1.4 Architecture
+# SentinelCore v1.5 Architecture
 
 SentinelCore pairs a cryptographic data-retention engine with an experimental LLVM code-transformation research platform behind a multi-tenant, RBAC-authenticated control plane:
 
@@ -31,5 +31,5 @@ SentinelCore pairs a cryptographic data-retention engine with an experimental LL
 - **Evaluation**: Fail-closed Alive2-style Z3 LLVM IR formal refinement & target path-coverage proofs over the restricted loop-free integer IR subset (`test_llvm_formal_translation.py`, never accepting `unknown` as `proven`), LLVM IR `nsw`/`nuw`/PHI/loop tests (`test_llvm_ir_semantics.py`), 100-pair randomized fuzzing, `full` vs `balanced` realistic workloads, 40-kernel stripped-ELF CFG validated against `opt -passes=dot-cfg` and independent `radare2` disassembly, Z3 symbolic recovery checks, and canonical doc-sync guard (`test_doc_consistency.py`).
 
 ## 3. Control Center (`backend/` + `dashboard/`)
-- **Backend API (`v1.4.0`)**: Enforces Bearer token auth, role permissions (`reader`, `operator`, `auditor`, `admin`), strict `org_id` isolation across records, audit metadata, expiry sweeps, and report exports (`JSON`/`CSV`/`Markdown`), plus strict CORS and `413` body limits.
-- **Dashboard (`v1.4`)**: Interactive web console supporting authenticated live backend mode and static WebCrypto preview mode on GitHub Pages (fed directly from OIDC-attested CI benchmark artifacts).
+- **Backend API (`v1.5.0`)**: Enforces Bearer tokens (static & expiring `ttl_seconds`) plus stateless OIDC/JWT verification (`RS256`/`ES256` JWKS & `HS256`), `/api/users/revoke`, role permissions (`reader`, `operator`, `auditor`, `admin`), adversarial-tested `org_id` isolation, expiry sweeps, report exports (`JSON`/`CSV`/`Markdown`), strict CORS, and `413` body limits.
+- **Dashboard (`v1.5`)**: Interactive web console supporting authenticated live backend mode and static WebCrypto preview mode on GitHub Pages (fed directly from OIDC-attested CI benchmark artifacts).

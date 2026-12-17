@@ -54,12 +54,14 @@ def render_threat_model_metrics(data: dict[str, Any]) -> str:
         f"- **Static Constant & CFG Surface:** Two-share entry-hoisted XOR blinding reduces 40-kernel stripped-object hex constant exposure to **`{const_c['recovered_from_stripped_objects']}/{const_c['total_constants_found']}` (`{const_c['corpus_constant_exposure_rate']}`)** (`{sample_exp}` across the 5 sample executables due to a `.rodata` array in `quicksort_bench.c`). Decoy CFG diamonds and MBA expand stripped-ELF (`-s`) instructions by **`+{deobf['avg_stripped_binary_instruction_expansion_pct']}%`** and stripped-object native basic blocks by **`+{re_wf['native_stripped_cfg_summary']['avg_stripped_object_bb_expansion_pct']}%`** (validated against LLVM `opt -passes=dot-cfg`: `MAE={cfg_val['mae_bb_delta_dot_vs_stripped_native']}` BBs, `r={cfg_val['pearson_r_dot_vs_native_bb_counts']}` across 80 graphs).",
         f"- **Classifier Feature Shift (40 Kernels):** `NearestCentroid` `{nc['baseline_accuracy']*100:.1f}% → {nc['post_mirage_accuracy']*100:.1f}%`, `kNN-3` `{knn['baseline_accuracy']*100:.1f}% → {knn['post_mirage_accuracy']*100:.1f}%` (`{knn['post_opt_o3_accuracy']*100:.1f}%` post-`O3`), `GaussianNB` `{gnb['baseline_accuracy']*100:.1f}% → {gnb['post_mirage_accuracy']*100:.1f}%` (`{gnb['post_opt_o3_accuracy']*100:.1f}%` post-`O3`).",
         f"- **Pattern, Formal Z3 Translation & Symbolic Recovery:** Our SSA MBA pattern oracle identifies `{re_wf['mba_pattern_oracle_summary']['pre_o3_matched_mba_and_opaque_patterns']}` injected patterns pre-`O3` and `{re_wf['mba_pattern_oracle_summary']['post_o3_residual_matched_patterns']}` post-`O3`; `test_llvm_formal_translation.py` + `Z3` (`ubuntu-latest` CI) prove Alive2-style target path coverage AND `base_defined => mir_defined & base_ret == mir_ret` across loop-free integer IR (failing closed with `solver_timeout` on any Z3 `unknown`), while demonstrating that 2-share constant blinding resists static scanning yet remains recoverable from live shares.",
-        "- **Realistic Workload Latency (`full` vs `balanced` `MIRAGE_PROFILE`, `internal_clock_monotonic`, `N=7`):**",
+        "- **Realistic Workload Latency (`full` vs `balanced` `MIRAGE_PROFILE`, `internal_clock_monotonic`, `N=30`):**",
     ]
     for name in sorted(wl_full):
         wf, wb = wl_full[name], wl_bal[name]
+        wbs = wb.get("mirage_timing_stats", {})
+        ci = wbs.get("ci95_ms", [wbs.get("mean_ms"), wbs.get("mean_ms")])
         lines.append(
-            f"  - `{name}` (`{wf['baseline_avg_ms']}ms` base): `{wf['execution_time_overhead_pct']:+.2f}%` (`full`) → **`{wb['execution_time_overhead_pct']:+.2f}%`** (`balanced`)"
+            f"  - `{name}` (`{wf['baseline_avg_ms']}ms` base med): `{wf['execution_time_overhead_pct']:+.2f}%` (`full`) → **`{wb['execution_time_overhead_pct']:+.2f}%`** (`balanced`, `95% CI [{ci[0]}, {ci[1]}]ms`)"
         )
     return "\n".join(lines)
 
@@ -86,8 +88,10 @@ def render_research_paper_metrics(data: dict[str, Any]) -> str:
     for name in sorted(wl_full):
         wf, wb = wl_full[name], wl_bal[name]
         skipped = wb.get("ir_metrics", {}).get("skipped_hot_loop_ops", 0)
+        wbs = wb.get("mirage_timing_stats", {})
+        ci = wbs.get("ci95_ms", [wbs.get("mean_ms"), wbs.get("mean_ms")])
         lines.append(
-            f"  - `{name}` (`{wf['baseline_avg_ms']}ms` base, `N=7`): `{wf['execution_time_overhead_pct']:+.2f}%` (`full`) → **`{wb['execution_time_overhead_pct']:+.2f}%`** (`balanced`, `{skipped}` hot ops skipped)"
+            f"  - `{name}` (`{wf['baseline_avg_ms']}ms` base, `N=30`): `{wf['execution_time_overhead_pct']:+.2f}%` (`full`) → **`{wb['execution_time_overhead_pct']:+.2f}%`** (`balanced`, `95% CI [{ci[0]}, {ci[1]}]ms`, `{skipped}` hot ops skipped)"
         )
     lines.extend([
         f"  - `xorshift_cipher.c` (`N=15`/`N=9`): `{xor_f['execution_time_overhead_pct']:+.2f}%` (`full`) → **`{xor_b['execution_time_overhead_pct']:+.2f}%`** (`balanced`, `{xor_b['ir_metrics'].get('skipped_hot_loop_ops', 0)}` hot ops skipped)",

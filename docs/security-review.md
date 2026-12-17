@@ -1,4 +1,4 @@
-# SentinelCore v1.4 Security Review: Authentication, Key Custody & Deployment
+# SentinelCore v1.5 Security Review: Authentication, Key Custody & Deployment
 
 This document reviews SentinelCore's security boundaries across authentication, cryptographic key custody, audit checkpoint durability, and deployment topology, distinguishing **verified controls** from **known operational gaps**.
 
@@ -6,14 +6,8 @@ This document reviews SentinelCore's security boundaries across authentication, 
 
 ## 1. Control Center Authentication, Authorization & Multi-Tenant Isolation
 
-### Verified Controls
-- **Default-Deny API Routes:** All `/api/*` endpoints in `backend/server.py` (except `/api/health`) require a `Bearer <token>` header validated via `AuthStore`.
-- **RBAC Role Matrix:** Roles (`reader`, `operator`, `auditor`, `admin`) separate record inspection (`records:read`), record lifecycle/erasure (`records:write`), and compliance/audit verification (`audit:read`, `admin:tokens`).
-- **Tenant Isolation (`org_id`):** Every tenant-sensitive operation (`/api/records`, `/api/records/<id>`, `/api/records/<id>/erase`, `/api/audit`, `/api/audit/verify`, `/api/reports/export`, `/api/sweep`) scopes queries and chain verification strictly by the authenticated caller's `org_id` (or explicit `org_id` only for cross-org admin tokens), verified in `backend/test_api.py`.
-- **Server-Derived Identity & Boundary Checks:** Audit actors are derived from the authenticated token identity rather than caller-supplied JSON fields; strict CORS origin allowlisting (`SENTINELCORE_CORS_ORIGINS`) and `413 Payload Too Large` limits prevent arbitrary cross-origin calls and unbounded JSON buffering.
-
-### Remaining Operational Gaps
-- **Token Management Lifecycle:** Default tokens are loaded from environment/JSON configuration rather than an external OIDC/SSO IdP. Production use requires rotating static Bearer tokens regularly and issuing short-lived org-scoped tokens.
+- **Verified Controls:** Bearer token authentication (`AuthStore`), short-lived token expiration (`ttl_seconds`), stateless OIDC/JWT validation (`RS256`/`ES256` JWKS & `HS256` with `exp`/`iss`/`aud` enforcement), explicit user & JWT `jti` revocation (`POST /api/users/revoke`), RBAC roles, adversarial-tested cross-tenant `org_id` isolation (`test_api.py`), strict CORS allowlisting, and `413 Payload Too Large` limits.
+- **Remaining Operational Gaps:** Configure your production OIDC IdP & short TTLs via [docs/production-deployment.md](production-deployment.md); terminate TLS in front of `backend/server.py` with `deploy/Caddyfile`.
 
 ---
 

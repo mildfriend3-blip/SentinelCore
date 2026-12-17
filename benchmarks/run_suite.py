@@ -133,7 +133,7 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
     )
 
     lines = [
-        "# SentinelCore v1.4 Reproducible Benchmark Report",
+        "# SentinelCore v1.5 Reproducible Benchmark Report",
         "",
         "Generated automatically by `python3 benchmarks/run_suite.py` with Ed25519 integrity manifest "
         "[benchmarks/latest_results.manifest.json](../benchmarks/latest_results.manifest.json) "
@@ -167,7 +167,7 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
         )
     lines.extend([
         "",
-        "## 4. MirageCC -O2 Micro-Samples (`full` N=15 vs `balanced` N=9) & Realistic Workloads (`N=7`)",
+        "## 4. MirageCC -O2 Micro-Samples (`full` N=15 vs `balanced` N=9) & Realistic Workloads (`N=30`)",
         f"- **All Measured Trials Consistent & Exact Output Preserved:** `{mir['all_behaviours_preserved']}`",
         "",
         "| Sample | Timing Method | Full Overhead % | Balanced Overhead % | Skipped Hot Ops (`balanced`) | Full Wall % | Full IQR / Stdev (ms) | Binary Size Overhead % |",
@@ -184,18 +184,21 @@ def _render_markdown_report(combined: dict[str, Any]) -> str:
     if wl_full:
         lines.extend([
             "",
-            "### Realistic Multi-Function Crypto/Compute Workloads (`internal_clock_monotonic`, `N=7`)",
+            "### Realistic Multi-Function Crypto/Compute Workloads (`internal_clock_monotonic`, `N=30` + 3 warmup)",
             "",
-            "| Workload | Baseline Median (ms) | Full Overhead % | Balanced Overhead % | Skipped Hot Ops (`balanced`) | Constant Blinds |",
-            "| --- | --- | --- | --- | --- | --- |",
+            "| Workload | Baseline Median / Mean (ms) | Baseline 95% CI (ms) | Full Overhead % | Balanced Overhead % | Balanced Mean ± Stdev (ms) | Skipped Hot Ops |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
         ])
         for wf in wl_full:
             wb = wl_bal_map.get(wf["sample"], {})
+            bs = wf["baseline_timing_stats"]
+            wbs = wb.get("mirage_timing_stats", {})
+            ci = bs.get("ci95_ms", [bs["mean_ms"], bs["mean_ms"]])
             wb_pct = f"`{wb['execution_time_overhead_pct']:+.2f}%`" if "execution_time_overhead_pct" in wb else "N/A"
+            bal_mean = f"{wbs.get('mean_ms', 'N/A')} ± {wbs.get('stdev_ms', 'N/A')}"
             skipped = wb.get("ir_metrics", {}).get("skipped_hot_loop_ops", "N/A")
-            cblinds = wf.get("ir_metrics", {}).get("transforms", {}).get("constant_blinds", "N/A")
             lines.append(
-                f"| `{wf['sample']}` | {wf['baseline_avg_ms']} | `{wf['execution_time_overhead_pct']:+.2f}%` | {wb_pct} | `{skipped}` | `{cblinds}` |"
+                f"| `{wf['sample']}` | {bs['median_ms']} / {bs['mean_ms']} | `[{ci[0]}, {ci[1]}]` | `{wf['execution_time_overhead_pct']:+.2f}%` | {wb_pct} | {bal_mean} | `{skipped}` |"
             )
     lines.extend([
         "",

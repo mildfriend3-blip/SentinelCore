@@ -24,8 +24,10 @@ from audit.remote_server import (
     start_reference_checkpoint_server,
     start_reference_s3_object_lock_server,
 )
-from core.engine import HalfLifeEngine
+from core.engine import HalfLifeEngine, RecordExpiredError
 from core.tls_transport import generate_ephemeral_loopback_cert
+from encryption.crypto import generate_key
+from encryption.key_provider import KeyProvider, KeyProviderInfo
 from encryption.kms import (
     HttpKmsKeyProvider,
     KmsOperationError,
@@ -274,6 +276,9 @@ class TestKmsAndWormCompliance(unittest.TestCase):
 
             rec = eng.create_record("live-vault-s3", b"real-vault-and-s3-object-lock", actor="ci")
             self.assertEqual(eng.read_record(rec["record_id"], actor="ci"), b"real-vault-and-s3-object-lock")
+            rot = eng.rotate_kek(actor="ci")
+            self.assertEqual(rot["rotated_records"], 1)
+            self.assertEqual(eng.read_record(rec["record_id"], actor="ci"), b"real-vault-and-s3-object-lock")
             erased = eng.destroy_record_key(rec["record_id"], reason="ttl", actor="ci")
             self.assertTrue(erased["verified"])
             self.assertTrue(eng.audit.verify_chain()["valid"])
@@ -301,6 +306,62 @@ class TestKmsAndWormCompliance(unittest.TestCase):
             with self.assertRaises(ClientError) as ctx:
                 s3_client.delete_object(Bucket=s3_bucket, Key=obj_key, VersionId=ver_id)
             self.assertEqual(ctx.exception.response["ResponseMetadata"]["HTTPStatusCode"], 403)
+
+    def test_kek_rotation_preserves_active_records_and_isolates_old_kek(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # 1. Local KeyProvider KEK rotation
+            k1 = KeyProvider(generate_key(), KeyProviderInfo("explicit-k1", "mem://k1", False))
+            k2 = KeyProvider(generate_key(), KeyProviderInfo("explicit-k2", "mem://k2", False))
+            eng = HalfLifeEngine(root / "local_rot", key_provider=k1)
+            r_active = eng.create_record("rot-active", b"secret-before-rotation", actor="ops")
+            r_erased = eng.create_record("rot-erased", b"erased-before-rotation", actor="ops")
+            eng.destroy_record_key(r_erased["record_id"], reason="expired", actor="ops")
+
+            rot_res = eng.rotate_kek(new_key_provider=k2, actor="secops")
+            self.assertEqual(rot_res["rotated_records"], 1)
+            self.assertEqual(rot_res["max_kek_version"], 2)
+            # Active record still decrypts under k2, erased record stays destroyed, audit chain valid
+            self.assertEqual(eng.read_record(r_active["record_id"], actor="ops"), b"secret-before-rotation")
+            with self.assertRaises(RecordExpiredError):
+                eng.read_record(r_erased["record_id"], actor="ops")
+            # Confirm old KEK k1 can no longer unwrap rotated ciphertext stored in SQLite
+            row = eng.conn.execute(
+                "SELECT policy_id, wrap_nonce, wrapped_dek FROM keystore k JOIN records r ON k.record_id = r.record_id WHERE k.record_id = ?",
+                (r_active["record_id"],),
+            ).fetchone()
+            with self.assertRaises(Exception):
+                k1.unwrap_dek(row[1], row[2], eng._aad(r_active["record_id"], row[0]))
+            self.assertTrue(eng.audit.verify_chain()["valid"])
+            eng.close()
+
+            # 2. HTTPS Vault Transit in-place KEK rotation (vault:v1 -> vault:v2)
+            cert_path, key_path = generate_ephemeral_loopback_cert(root / "rot_certs")
+            vault_tok = "vault-rot-token"
+            srv, store, _ = start_reference_kms_server(vault_tok, tls_cert=cert_path, tls_key=key_path)
+            try:
+                vp = VaultTransitKeyProvider(
+                    vault_addr=f"https://127.0.0.1:{srv.server_address[1]}",
+                    vault_token=vault_tok,
+                    key_name="halflifefs-kek",
+                    ca_file=cert_path,
+                    require_tls=True,
+                )
+                eng_v = HalfLifeEngine(root / "vault_rot", key_provider=vp)
+                rv = eng_v.create_record("vault-rot", b"vault-v1-data", actor="secops")
+                rot_v = eng_v.rotate_kek(actor="secops")
+                self.assertEqual(rot_v["rotated_records"], 1)
+                self.assertEqual(store.key_version, 2)
+                w_dek = eng_v.conn.execute(
+                    "SELECT wrapped_dek FROM keystore WHERE record_id = ?", (rv["record_id"],)
+                ).fetchone()[0]
+                self.assertTrue(w_dek.startswith(b"vault:v2:"))
+                self.assertEqual(eng_v.read_record(rv["record_id"], actor="secops"), b"vault-v1-data")
+                self.assertTrue(eng_v.audit.verify_chain()["valid"])
+                eng_v.close()
+            finally:
+                srv.shutdown()
+                srv.server_close()
 
 
 if __name__ == "__main__":

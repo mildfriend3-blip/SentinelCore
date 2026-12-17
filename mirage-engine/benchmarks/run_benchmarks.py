@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import statistics
@@ -39,13 +40,19 @@ def _summarize_timings(samples: list[float], warmup: int) -> dict[str, Any]:
     q3 = ordered[(3 * n) // 4]
     stdev = statistics.stdev(samples) if n >= 2 else 0.0
     var = statistics.variance(samples) if n >= 2 else 0.0
+    mean_v = statistics.mean(samples)
+    # Use Student-t 95% critical factor (~2.045 for n=30, ~2.145 for n=15, 2.365 for n=8)
+    t_crit = 2.045 if n >= 30 else (2.145 if n >= 15 else 2.262)
+    half_ci = (t_crit * (stdev / math.sqrt(n))) if n >= 2 else 0.0
     return {
         "trials": n,
         "warmup_discarded": warmup,
         "median_ms": round(statistics.median(samples), 3),
-        "mean_ms": round(statistics.mean(samples), 3),
+        "mean_ms": round(mean_v, 3),
         "stdev_ms": round(stdev, 3),
         "variance_ms2": round(var, 4),
+        "ci95_half_ms": round(half_ci, 3),
+        "ci95_ms": [round(mean_v - half_ci, 3), round(mean_v + half_ci, 3)],
         "iqr_ms": round(q3 - q1, 3),
         "min_ms": round(ordered[0], 3),
         "max_ms": round(ordered[-1], 3),
@@ -185,8 +192,8 @@ def run_all(opt_levels: tuple[str, ...] = ("-O0", "-O2", "-O3")) -> dict[str, An
     workloads = sorted(WORKLOADS_DIR.glob("*.c")) if WORKLOADS_DIR.exists() else []
     primary_results = [benchmark_sample(s, opt_level="-O2", runs=15, warmup=2, profile="full") for s in samples]
     selective_results = [benchmark_sample(s, opt_level="-O2", runs=9, warmup=2, profile="balanced") for s in samples]
-    workload_full = [benchmark_sample(w, opt_level="-O2", runs=7, warmup=1, profile="full") for w in workloads]
-    workload_bal = [benchmark_sample(w, opt_level="-O2", runs=7, warmup=1, profile="balanced") for w in workloads]
+    workload_full = [benchmark_sample(w, opt_level="-O2", runs=30, warmup=3, profile="full") for w in workloads]
+    workload_bal = [benchmark_sample(w, opt_level="-O2", runs=30, warmup=3, profile="balanced") for w in workloads]
     matrix_results = []
     for opt in opt_levels:
         for s in samples:

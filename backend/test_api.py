@@ -1,14 +1,21 @@
 """Backend API security, RBAC, org-isolation, CORS, and lifecycle tests."""
 
+import base64
+import hashlib
+import hmac
 import json
 import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 ROOT = Path(__file__).resolve().parents[1]
 TMP_DATA = tempfile.TemporaryDirectory()
@@ -24,7 +31,8 @@ if str(ROOT / "backend") not in sys.path:
     sys.path.insert(0, str(ROOT / "backend"))
 
 from http.server import ThreadingHTTPServer
-from server import ENGINE, SentinelHandler
+from auth import OidcJwtVerifier
+from server import AUTH, ENGINE, SentinelHandler
 
 
 class TestControlCenterAPI(unittest.TestCase):
@@ -276,6 +284,151 @@ class TestControlCenterAPI(unittest.TestCase):
             list(pool.map(api_worker, range(12)))
 
         self.assertEqual(errors, [])
+
+    def test_short_lived_tokens_revocation_and_oidc_jwt(self) -> None:
+        admin_tok = "test-admin-token-v02"
+
+        # 1. Short-lived Bearer token expires automatically after ttl_seconds
+        c1, r1, _ = self._req(
+            "/api/users",
+            method="POST",
+            token=admin_tok,
+            body={"username": "temp_user", "org_id": "tenant-a", "role": "reader", "ttl_seconds": 1},
+        )
+        self.assertEqual(c1, 201)
+        temp_tok = r1["user"]["token"]
+        self.assertIsNotNone(r1["user"]["expires_at"])
+        c_ok, _, _ = self._req("/api/whoami", token=temp_tok)
+        self.assertEqual(c_ok, 200)
+        time.sleep(1.15)
+        c_exp, _, _ = self._req("/api/whoami", token=temp_tok)
+        self.assertEqual(c_exp, 401)
+
+        # 2. Explicit user token revocation blocks further API calls immediately
+        c2, r2, _ = self._req(
+            "/api/users",
+            method="POST",
+            token=admin_tok,
+            body={"username": "rev_user", "org_id": "tenant-a", "role": "operator"},
+        )
+        self.assertEqual(c2, 201)
+        rev_tok = r2["user"]["token"]
+        self.assertEqual(self._req("/api/whoami", token=rev_tok)[0], 200)
+        c_rev, _, _ = self._req(
+            "/api/users/revoke", method="POST", token=admin_tok, body={"username": "rev_user"}
+        )
+        self.assertEqual(c_rev, 200)
+        self.assertEqual(self._req("/api/whoami", token=rev_tok)[0], 401)
+
+        # 3. RS256 OIDC JWT authentication, claim checks, and jti revocation
+        priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        pub_nums = priv.public_key().public_numbers()
+
+        def _b64u(raw: bytes) -> str:
+            return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+        def _int_b64u(v: int) -> str:
+            length = max(1, (v.bit_length() + 7) // 8)
+            return _b64u(v.to_bytes(length, "big"))
+
+        jwks = {
+            "keys": [
+                {
+                    "kty": "RSA",
+                    "kid": "oidc-k1",
+                    "alg": "RS256",
+                    "n": _int_b64u(pub_nums.n),
+                    "e": _int_b64u(pub_nums.e),
+                }
+            ]
+        }
+
+        def _mint_rs256(claims: dict) -> str:
+            hdr = _b64u(json.dumps({"alg": "RS256", "typ": "JWT", "kid": "oidc-k1"}).encode("utf-8"))
+            pl = _b64u(json.dumps(claims).encode("utf-8"))
+            sig = priv.sign(f"{hdr}.{pl}".encode("ascii"), padding.PKCS1v15(), hashes.SHA256())
+            return f"{hdr}.{pl}.{_b64u(sig)}"
+
+        prev_verifier = AUTH.oidc_verifier
+        AUTH.oidc_verifier = OidcJwtVerifier(
+            jwks_json=json.dumps(jwks),
+            issuer="https://idp.sentinelcore.test",
+            audience="sentinelcore-api",
+        )
+        try:
+            now = time.time()
+            valid_jwt = _mint_rs256(
+                {
+                    "sub": "oidc-ops",
+                    "org_id": "tenant-oidc",
+                    "role": "operator",
+                    "iss": "https://idp.sentinelcore.test",
+                    "aud": "sentinelcore-api",
+                    "jti": "jwt-id-001",
+                    "exp": now + 60,
+                }
+            )
+            cw, who, _ = self._req("/api/whoami", token=valid_jwt)
+            self.assertEqual(cw, 200)
+            self.assertEqual(who["auth_mode"], "oidc-jwt")
+            self.assertEqual(who["org_id"], "tenant-oidc")
+
+            # Reject bad issuer, bad audience, expired exp, unknown role, and tampered sig
+            bad_tokens = [
+                _mint_rs256({"sub": "u", "org_id": "tenant-oidc", "role": "operator", "iss": "https://evil", "aud": "sentinelcore-api", "exp": now + 60}),
+                _mint_rs256({"sub": "u", "org_id": "tenant-oidc", "role": "operator", "iss": "https://idp.sentinelcore.test", "aud": "other-api", "exp": now + 60}),
+                _mint_rs256({"sub": "u", "org_id": "tenant-oidc", "role": "operator", "iss": "https://idp.sentinelcore.test", "aud": "sentinelcore-api", "exp": now - 10}),
+                _mint_rs256({"sub": "u", "org_id": "tenant-oidc", "role": "superadmin", "iss": "https://idp.sentinelcore.test", "aud": "sentinelcore-api", "exp": now + 60}),
+                valid_jwt[:-4] + "AAAA",
+            ]
+            for bt in bad_tokens:
+                self.assertEqual(self._req("/api/whoami", token=bt)[0], 401)
+
+            # Revoke jti -> immediate 401
+            self.assertEqual(
+                self._req("/api/users/revoke", method="POST", token=admin_tok, body={"jti": "jwt-id-001"})[0],
+                200,
+            )
+            self.assertEqual(self._req("/api/whoami", token=valid_jwt)[0], 401)
+        finally:
+            AUTH.oidc_verifier = prev_verifier
+
+    def test_adversarial_cross_tenant_isolation_boundaries(self) -> None:
+        admin_tok = "test-admin-token-v02"
+        tok_a = self._req(
+            "/api/users", method="POST", token=admin_tok, body={"username": "ops_a", "org_id": "org-alpha", "role": "operator"}
+        )[1]["user"]["token"]
+        tok_b_op = self._req(
+            "/api/users", method="POST", token=admin_tok, body={"username": "ops_b", "org_id": "org-beta", "role": "operator"}
+        )[1]["user"]["token"]
+        tok_b_aud = self._req(
+            "/api/users", method="POST", token=admin_tok, body={"username": "aud_b", "org_id": "org-beta", "role": "auditor"}
+        )[1]["user"]["token"]
+
+        rec_a = self._req(
+            "/api/records",
+            method="POST",
+            token=tok_a,
+            body={"label": "alpha-classified", "content": "alpha-only-secret", "policy_id": "ephemeral-10s"},
+        )[1]["record"]
+        rid_a = rec_a["record_id"]
+
+        # Tenant B cannot spoof org_id on create or read/hold/destroy/verify Tenant A's record
+        self.assertEqual(
+            self._req("/api/records", method="POST", token=tok_b_op, body={"label": "spoof", "content": "x", "org_id": "org-alpha"})[0],
+            403,
+        )
+        for act in ("read", "hold", "verify"):
+            c_cross, _, _ = self._req(f"/api/records/{rid_a}/{act}", method="POST", token=tok_b_aud if act == "verify" else tok_b_op, body={})
+            self.assertEqual(c_cross, 403, msg=f"Cross-tenant action {act} must return 403")
+
+        # Tenant B listings, audit logs, and report exports contain zero records/events from org-alpha
+        recs_b = self._req("/api/records", token=tok_b_op)[1]["records"]
+        self.assertTrue(all(r["org_id"] != "org-alpha" for r in recs_b))
+        events_b = self._req("/api/audit", token=tok_b_aud)[1]["events"]
+        self.assertTrue(all(ev.get("org_id") != "org-alpha" for ev in events_b))
+        _, rep_raw, _ = self._req("/api/report?format=json", token=tok_b_aud, parse_json=False)
+        self.assertNotIn(rid_a, rep_raw)
 
 
 if __name__ == "__main__":

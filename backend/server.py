@@ -135,7 +135,7 @@ class SentinelHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/health":
-            self._send_json({"status": "ok", "version": "1.4.0", "auth_required": True})
+            self._send_json({"status": "ok", "version": "1.5.0", "auth_required": True})
             return
 
         principal = self._authenticate()
@@ -149,6 +149,7 @@ class SentinelHandler(BaseHTTPRequestHandler):
                         "username": principal.username,
                         "org_id": principal.org_id,
                         "role": principal.role,
+                        "auth_mode": principal.auth_mode,
                         "key_management": ENGINE.key_management_status(),
                     }
                 )
@@ -211,18 +212,36 @@ class SentinelHandler(BaseHTTPRequestHandler):
             if path == "/api/users":
                 if not self._require_perm(principal, "users:manage"):
                     return
+                ttl_tok = body.get("ttl_seconds")
                 created = AUTH.create_user(
                     username=str(body.get("username", "")),
                     org_id=str(body.get("org_id", "default")),
                     role=str(body.get("role", "reader")),
+                    ttl_seconds=int(ttl_tok) if ttl_tok is not None else None,
                 )
                 ENGINE.audit.append(
                     "USER_PROVISIONED",
                     None,
                     actor,
-                    {"target_user": created["username"], "org_id": created["org_id"], "role": created["role"]},
+                    {
+                        "target_user": created["username"],
+                        "org_id": created["org_id"],
+                        "role": created["role"],
+                        "expires_at": created["expires_at"],
+                    },
                 )
                 self._send_json({"user": created}, status=HTTPStatus.CREATED)
+                return
+
+            if path == "/api/users/revoke":
+                if not self._require_perm(principal, "users:manage"):
+                    return
+                rev_res = AUTH.revoke_token(
+                    username=body.get("username"),
+                    jti=body.get("jti"),
+                )
+                ENGINE.audit.append("TOKEN_REVOKED", None, actor, rev_res)
+                self._send_json({"revoked": rev_res})
                 return
 
             if path == "/api/records":
@@ -332,7 +351,7 @@ def main() -> None:
     host = os.environ.get("SENTINELCORE_HOST", "127.0.0.1")
     port = int(os.environ.get("SENTINELCORE_PORT", "8080"))
     server = ThreadingHTTPServer((host, port), SentinelHandler)
-    print(f"SentinelCore Control Center v1.4 listening on http://{host}:{port}")
+    print(f"SentinelCore Control Center v1.5 listening on http://{host}:{port}")
     if host not in ("127.0.0.1", "localhost", "::1") and os.environ.get("SENTINELCORE_TLS_TERMINATED") != "1":
         print("[Warning] Bound to non-loopback host without TLS termination flag; place behind deploy/Caddyfile.")
     if AUTH.bootstrap_admin_token:

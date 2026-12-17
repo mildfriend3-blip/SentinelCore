@@ -1,0 +1,92 @@
+name: AWS Real S3 Object-Lock Integration (Manual Dispatch)
+
+on:
+  workflow_dispatch:
+    inputs:
+      s3_bucket:
+        description: "Pre-existing AWS S3 bucket with Object Lock enabled (COMPLIANCE/GOVERNANCE)"
+        required: true
+        type: string
+      aws_region:
+        description: "AWS Region (e.g. us-east-1)"
+        required: true
+        default: "us-east-1"
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  aws-s3-object-lock-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install cryptography boto3
+
+      - name: Configure AWS credentials (OIDC or secrets)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ inputs.aws_region }}
+
+      - name: Verify live AWS S3 Object-Lock COMPLIANCE, versioning & deletion denial
+        env:
+          LIVE_S3_BUCKET: ${{ inputs.s3_bucket }}
+          AWS_DEFAULT_REGION: ${{ inputs.aws_region }}
+        run: |
+          python3 - <<'PY'
+          import os, sys, tempfile, boto3
+          from botocore.exceptions import ClientError
+          sys.path.insert(0, "halflife-engine")
+          from audit.checkpoints import CheckpointConflictError, S3ObjectLockCheckpointSink
+          from core.engine import HalfLifeEngine
+
+          creds = boto3.Session().get_credentials().get_frozen_credentials()
+          bucket = os.environ["LIVE_S3_BUCKET"]
+          region = os.environ["AWS_DEFAULT_REGION"]
+          endpoint = f"https://s3.{region}.amazonaws.com"
+          sink = S3ObjectLockCheckpointSink(
+              endpoint_url=endpoint,
+              bucket=bucket,
+              access_key=creds.access_key,
+              secret_key=creds.secret_key,
+              prefix="sentinelcore-ci-verify/",
+              region=region,
+              lock_mode="COMPLIANCE",
+              retention_days=1,
+              require_tls=True,
+          )
+          with tempfile.TemporaryDirectory() as td:
+              eng = HalfLifeEngine(td, checkpoint_sink=sink)
+              rec = eng.create_record("aws-live", b"real-s3-object-lock", actor="aws-ci")
+              self_read = eng.read_record(rec["record_id"], actor="aws-ci")
+              assert self_read == b"real-s3-object-lock"
+              cps = sink.fetch_all()
+              assert len(cps) >= 1
+              try:
+                  sink.append({**cps[0], "entry_hash": "e" * 64})
+                  raise AssertionError("Expected CheckpointConflictError on overwrite")
+              except CheckpointConflictError:
+                  pass
+              eng.close()
+
+          s3 = boto3.client("s3", region_name=region)
+          key = f"{sink.prefix}seq_{int(cps[0]['seq']):012d}.json"
+          head = s3.head_object(Bucket=bucket, Key=key)
+          assert head.get("ObjectLockMode") == "COMPLIANCE", head
+          try:
+              s3.delete_object(Bucket=bucket, Key=key, VersionId=head["VersionId"])
+              raise AssertionError("Expected 403 AccessDenied deleting COMPLIANCE object version")
+          except ClientError as exc:
+              assert exc.response["ResponseMetadata"]["HTTPStatusCode"] == 403
+          print("Live AWS S3 Object Lock COMPLIANCE verified cleanly on bucket:", bucket)
+          PY

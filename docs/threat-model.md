@@ -1,16 +1,16 @@
-# SentinelCore v1.4 Threat Model & Honest Limitations
+# SentinelCore v1.5 Threat Model & Honest Limitations
 
 SentinelCore follows a strict evidence-first rule: **no security guarantee is claimed without empirical testing and explicit boundary documentation.** See also [docs/security-review.md](security-review.md).
 
 ## HalfLifeFS Threat Model
 ### What it mitigates
-- **Post-expiry local key access & external KMS isolation**: Destroying a record's DEK scrubs `wrap_nonce` and `wrapped_dek` in SQLite with `PRAGMA secure_delete = ON` and verifies unwrap failure (`InvalidTag`). Under `VaultTransitKeyProvider` or TLS-enforced `HttpKmsKeyProvider`, the master KEK resides strictly outside the database process (`_kek == b""`), non-loopback `http://` URLs are rejected unless explicitly overridden, and KMS key revocation blocks all future unwraps (`test_kms_and_worm.py`).
+- **Post-expiry local key access, KEK rotation & external KMS isolation**: Destroying a record's DEK scrubs `wrap_nonce` and `wrapped_dek` in SQLite with `PRAGMA secure_delete = ON` and verifies unwrap failure (`InvalidTag`). `rotate_kek()` re-wraps active DEKs onto new local/KMS/Vault KEK versions while leaving destroyed keys scrubbed (`test_kms_and_worm.py`). Temporary KMS outage fails safely without corrupting SQLite (`test_remote_resilience.py`). Under `VaultTransitKeyProvider` or TLS-enforced `HttpKmsKeyProvider`, the master KEK resides strictly outside the database process (`_kek == b""`), non-loopback `http://` URLs are rejected unless explicitly overridden, and KMS key revocation blocks all future unwraps.
 - **Ciphertext or metadata tampering**: AES-256-GCM authentication tags + AAD (`record_id`, `policy_id`) detect bit-flips or record swapping.
 - **Database-only audit history rewrites, cross-process races & abrupt crashes**: Audit events are SHA-256 hash-chained, HMAC-SHA256 signed (`SENTINELCORE_AUDIT_KEY`), and committed locally before idempotent `(seq, entry_hash)` anchoring via `CheckpointSink`: `FileCheckpointSink` (`fcntl.flock`, `os.fsync()`, `DirectorySyncError`), **AWS SigV4 `S3ObjectLockCheckpointSink`** (`x-amz-object-lock-mode: COMPLIANCE|GOVERNANCE` over enforced TLS), or `RemoteAppendCheckpointSink` tested against the TLS-capable loopback SQLite WAL `IdempotentCheckpointStore` reference server (`401`, `413`, `409`, `403` retention lock, online backup/restore, `503` recovery, and `resync_missing_checkpoints()`).
-- **Multi-tenant & API boundary enforcement**: All `/api/*` endpoints (except `/api/health`) require Bearer token authentication, RBAC permission checks, strict `org_id` scoping across records, audit events, org-scoped chain metadata, and expiry sweeps, strict CORS allowlisting, request-size limits (`413`), and server-derived audit actors.
+- **Multi-tenant & API boundary enforcement**: All `/api/*` endpoints (except `/api/health`) require Bearer or OIDC/JWT token authentication (`exp`, `iss`, `aud`, `/api/users/revoke`), RBAC permission checks, strict `org_id` scoping across records, audit events, org-scoped chain metadata, report exports, and expiry sweeps (`test_api.py`), strict CORS allowlisting, request-size limits (`413`), and server-derived audit actors.
 - **Concurrent & multi-process database access**: `HalfLifeEngine`, `AuditLedger`, and `AuthStore` synchronize multi-threaded requests via a shared `RLock`, SQLite WAL mode, and `busy_timeout = 5000`, verified across `8` concurrent worker threads and `6` concurrent OS processes.
 
-### Known Limitations (v1.4 Scope)
+### Known Limitations (v1.5 Scope)
 1. **Strict-mode rollback is compensating, not distributed 2PC**: If killed (`SIGKILL`) after SQLite commit and before strict-mode compensating delete, the event remains in `audit_events` + `checkpoint_outbox` and converges on restart via `reconcile_checkpoints()`.
 2. **Loopback reference servers vs managed cloud infrastructure**: `start_reference_kms_server`, `start_reference_checkpoint_server`, and `start_reference_s3_object_lock_server` are single-host TLS/HTTP reference and contract-test harnesses — NOT managed cloud HSMs or multi-region AWS S3 buckets. Production deployments must point `VaultTransitKeyProvider` and `S3ObjectLockCheckpointSink` at real TLS-backed enterprise clusters.
 4. **Pre-erasure disk/VM snapshots**: Deleting a DEK cannot retroactively invalidate a full snapshot captured prior to erasure if the snapshot also includes the KEK.
@@ -32,7 +32,7 @@ SentinelCore follows a strict evidence-first rule: **no security guarantee is cl
   - `spn_stream_cipher.c` (`17.231ms` base): `+18.64%` (`full`) → **`+0.67%`** (`balanced`)
 <!-- END_CANONICAL_METRICS:THREAT_MODEL -->
 
-### Known Limitations (v1.4 Scope — MirageCC)
+### Known Limitations (v1.5 Scope — MirageCC)
 1. **Static pattern resistance vs. dynamic/symbolic recovery**: Two-share build-seeded XOR constant blinding (`MIRAGE_SEED`) hides literal constants from static binary/byte scanners (`llvm-objdump` / `.rodata`), **NOT** from dynamic execution, memory inspection, or symbolic solvers (demonstrated directly by Z3 recovering shares in `re_workflow_eval.py`).
 2. **Global `.rodata` arrays remain exposed**: Global read-only initializer tables (such as `quicksort_bench.c`) remain visible in stripped binaries without dynamic table obfuscation.
 3. **Formal IR translation validation boundary**: `llvm_z3_validator.py` + `test_llvm_formal_translation.py` prove Alive2-style target path coverage AND `base_defined => mir_defined & base_ret == mir_ret` (failing closed with `solver_timeout` if Z3 returns `unknown` at any branch/reachability/refinement check) strictly across the **restricted loop-free integer IR subset**; arbitrary LLVM IR (pointer aliasing, floating-point, or unbounded loops) is outside formal proof scope and relies on runtime differential fuzzing (`100/100`) and `opt -passes=verify` + `default<O3>`.

@@ -34,7 +34,9 @@ class ReferenceKmsStore:
 
     def __init__(self, kek: bytes | None = None) -> None:
         self._lock = threading.Lock()
-        self._kek = kek or generate_key()
+        self.key_version = 1
+        self._keks: dict[int, bytes] = {1: kek or generate_key()}
+        self._kek = self._keks[1]
         self.revoked = False
 
     def wrap(self, dek: bytes, aad: bytes) -> tuple[bytes, bytes]:
@@ -44,15 +46,45 @@ class ReferenceKmsStore:
             blob = encrypt_bytes(self._kek, dek, aad=aad)
             return blob.nonce, blob.ciphertext
 
-    def unwrap(self, nonce: bytes, wrapped_dek: bytes, aad: bytes) -> bytes:
+    def unwrap(self, nonce: bytes, wrapped_dek: bytes, aad: bytes, key_version: int | None = None) -> bytes:
         with self._lock:
             if self.revoked:
                 raise KmsOperationError("KMS master key is revoked")
+            if key_version is not None:
+                if key_version not in self._keks:
+                    raise KmsOperationError(f"Unknown KEK version v{key_version}")
+                return decrypt_bytes(self._keks[key_version], nonce, wrapped_dek, aad=aad)
             return decrypt_bytes(self._kek, nonce, wrapped_dek, aad=aad)
+
+    def rotate_master_key(self) -> int:
+        with self._lock:
+            if self.revoked:
+                raise KmsOperationError("KMS master key is revoked")
+            self.key_version += 1
+            new_kek = generate_key()
+            self._keks[self.key_version] = new_kek
+            self._kek = new_kek
+            return self.key_version
+
+    def rewrap_vault_token(self, ciphertext_token: str, aad: bytes) -> str:
+        if not ciphertext_token.startswith("vault:v"):
+            raise ValueError("Invalid Vault ciphertext envelope")
+        rest = ciphertext_token[len("vault:v"):]
+        ver_s, b64_part = rest.split(":", 1)
+        ver = int(ver_s)
+        raw = base64.b64decode(b64_part)
+        dek = self.unwrap(raw[:12], raw[12:], aad, key_version=ver)
+        nonce, wrapped = self.wrap(dek, aad)
+        with self._lock:
+            cur_ver = self.key_version
+        token_blob = base64.b64encode(nonce + wrapped).decode("ascii")
+        return f"vault:v{cur_ver}:{token_blob}"
 
     def revoke(self) -> None:
         with self._lock:
             self.revoked = True
+            for k in list(self._keks.keys()):
+                self._keks[k] = b"\x00" * KEY_SIZE_BYTES
             self._kek = b"\x00" * KEY_SIZE_BYTES
 
 
@@ -125,16 +157,24 @@ def start_reference_kms_server(
                     aad = base64.b64decode(body["context"]) if body.get("context") else b""
                     nonce, wrapped = store.wrap(dek, aad)
                     token_blob = base64.b64encode(nonce + wrapped).decode("ascii")
-                    self._send(200, {"data": {"ciphertext": f"vault:v1:{token_blob}"}})
+                    self._send(200, {"data": {"ciphertext": f"vault:v{store.key_version}:{token_blob}"}})
                 elif path.startswith("/v1/transit/decrypt/"):
                     ct = str(body["ciphertext"])
-                    if not ct.startswith("vault:v1:"):
+                    if not ct.startswith("vault:v") or ":" not in ct[7:]:
                         raise ValueError("Invalid Vault ciphertext envelope")
-                    raw = base64.b64decode(ct[len("vault:v1:"):])
+                    ver_s, b64_part = ct[len("vault:v"):].split(":", 1)
+                    raw = base64.b64decode(b64_part)
                     nonce, wrapped = raw[:12], raw[12:]
                     aad = base64.b64decode(body["context"]) if body.get("context") else b""
-                    dek = store.unwrap(nonce, wrapped, aad)
+                    dek = store.unwrap(nonce, wrapped, aad, key_version=int(ver_s))
                     self._send(200, {"data": {"plaintext": base64.b64encode(dek).decode("ascii")}})
+                elif path.startswith("/v1/transit/keys/") and path.endswith("/rotate"):
+                    new_ver = store.rotate_master_key()
+                    self._send(200, {"data": {"latest_version": new_ver}})
+                elif path.startswith("/v1/transit/rewrap/"):
+                    aad = base64.b64decode(body["context"]) if body.get("context") else b""
+                    new_ct = store.rewrap_vault_token(str(body["ciphertext"]), aad)
+                    self._send(200, {"data": {"ciphertext": new_ct}})
                 else:
                     self._send(404, {"error": "Unknown KMS route"})
             except KmsOperationError as exc:
@@ -340,3 +380,25 @@ class VaultTransitKeyProvider(_BaseRemoteKmsProvider):
             headers=self._vault_headers(),
         )
         return base64.b64decode(res["data"]["plaintext"])
+
+    def rotate_key(self) -> None:
+        """Rotate the Vault Transit key version inside Vault without exposing KEK bytes."""
+        self._post_json(
+            f"/v1/{self.mount_point}/keys/{self.key_name}/rotate",
+            {},
+            headers=self._vault_headers(),
+        )
+
+    def rewrap_dek(self, wrap_nonce: bytes, wrapped_dek: bytes, aad: bytes) -> tuple[bytes, bytes]:
+        """Re-wrap a Vault Transit ciphertext envelope under the latest key version."""
+        res = self._post_json(
+            f"/v1/{self.mount_point}/rewrap/{self.key_name}",
+            {
+                "ciphertext": wrapped_dek.decode("utf-8"),
+                "context": base64.b64encode(aad).decode("ascii"),
+            },
+            headers=self._vault_headers(),
+        )
+        ciphertext_token = res["data"]["ciphertext"].encode("utf-8")
+        nonce_digest = hashlib.sha256(ciphertext_token).digest()[:12]
+        return nonce_digest, ciphertext_token

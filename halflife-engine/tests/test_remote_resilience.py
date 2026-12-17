@@ -22,6 +22,7 @@ from audit.checkpoints import CheckpointConflictError, RemoteAppendCheckpointSin
 from audit.remote_server import IdempotentCheckpointStore, start_reference_checkpoint_server
 from core.engine import HalfLifeEngine
 from encryption.crypto import generate_key
+from encryption.kms import HttpKmsKeyProvider, start_reference_kms_server
 
 
 def _http_call(url: str, method: str = "GET", headers: dict[str, str] | None = None, body: bytes | None = None) -> tuple[int, dict]:
@@ -237,6 +238,44 @@ class TestRemoteServerResilience(unittest.TestCase):
                     os.environ.pop("SENTINELCORE_MASTER_KEY", None)
                 else:
                     os.environ["SENTINELCORE_MASTER_KEY"] = old_key
+
+    def test_kms_temporary_outage_and_recovery_preserves_integrity(self) -> None:
+        kek = generate_key()
+        audit_key = generate_key()
+        kms_token = "kms-resilience-tok"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kms_srv1, _, _ = start_reference_kms_server(kms_token, kek=kek)
+            url1 = f"http://127.0.0.1:{kms_srv1.server_address[1]}"
+            provider1 = HttpKmsKeyProvider(kms_url=url1, auth_token=kms_token, audit_key=audit_key)
+            eng = HalfLifeEngine(root / "kms_outage_db", key_provider=provider1)
+            rec = eng.create_record("kms-rec", b"kms-outage-payload", actor="ops")
+            self.assertEqual(eng.read_record(rec["record_id"], actor="ops"), b"kms-outage-payload")
+
+            # Simulate KMS crash/outage
+            kms_srv1.shutdown()
+            kms_srv1.server_close()
+            with self.assertRaises(urllib.error.URLError):
+                eng.read_record(rec["record_id"], actor="ops")
+            with self.assertRaises(urllib.error.URLError):
+                eng.create_record("during-kms-outage", b"blocked", actor="ops")
+            eng.close()
+
+            # Restart KMS with same master KEK and reconnect HalfLifeEngine cleanly
+            kms_srv2, _, _ = start_reference_kms_server(kms_token, kek=kek)
+            try:
+                provider2 = HttpKmsKeyProvider(
+                    kms_url=f"http://127.0.0.1:{kms_srv2.server_address[1]}",
+                    auth_token=kms_token,
+                    audit_key=audit_key,
+                )
+                eng2 = HalfLifeEngine(root / "kms_outage_db", key_provider=provider2)
+                self.assertEqual(eng2.read_record(rec["record_id"], actor="ops"), b"kms-outage-payload")
+                self.assertTrue(eng2.audit.verify_chain()["valid"])
+                eng2.close()
+            finally:
+                kms_srv2.shutdown()
+                kms_srv2.server_close()
 
 
 if __name__ == "__main__":

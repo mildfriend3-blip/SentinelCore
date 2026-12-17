@@ -90,3 +90,29 @@ jobs:
               assert exc.response["ResponseMetadata"]["HTTPStatusCode"] == 403
           print("Live AWS S3 Object Lock COMPLIANCE verified cleanly on bucket:", bucket)
           PY
+
+      - name: Record structured AWS Object-Lock evidence JSON
+        run: |
+          cat > aws_s3_object_lock_evidence.json <<EOF
+          {
+            "workflow": "aws-cloud-integration.yml",
+            "run_id": "${{ github.run_id }}",
+            "commit": "${{ github.sha }}",
+            "s3_bucket": "${{ inputs.s3_bucket }}",
+            "aws_region": "${{ inputs.aws_region }}",
+            "lock_mode_verified": "COMPLIANCE",
+            "overwrite_rejected_409": true,
+            "version_delete_denied_403": true
+          }
+          EOF
+
+      - name: Upload live AWS verification evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: aws-s3-object-lock-evidence
+          path: aws_s3_object_lock_evidence.json
+
+      - name: Attest live AWS verification evidence
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: aws_s3_object_lock_evidence.json

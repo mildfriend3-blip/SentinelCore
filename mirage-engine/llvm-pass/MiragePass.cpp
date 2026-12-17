@@ -170,8 +170,9 @@ public:
       // 2. Entry-hoisted constant blinding for non-trivial 32/64-bit integer literals.
       // Static alloca goes at Entry.begin(); mask load & blinded shares go at FirstNonAlloca
       // so every user instruction in Entry (split or unsplit) and all successors are dominated.
+      // Skip hot-loop callees in balanced/selective mode so volatile stack spills don't execute O(N) times per call.
       auto FirstNonAllocaIt = Entry.getFirstNonPHIOrDbgOrAlloca();
-      if (blindConstants && FirstNonAllocaIt != Entry.end() && !isa<LandingPadInst>(&*FirstNonAllocaIt)) {
+      if (blindConstants && !(selectiveMode && fnIsHotCallee) && FirstNonAllocaIt != Entry.end() && !isa<LandingPadInst>(&*FirstNonAllocaIt)) {
         std::vector<std::pair<Instruction *, unsigned>> blindTargets;
         for (BasicBlock &BB : F) {
           if (BB.getName().starts_with("mirage.decoy"))

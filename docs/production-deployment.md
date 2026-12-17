@@ -1,4 +1,4 @@
-# SentinelCore v1.5 Production Deployment & Recovery Guide
+# SentinelCore v1.5.1 Production Deployment & Recovery Guide
 
 This guide documents production configuration for **HalfLifeFS**, **Control Center Auth**, and **MirageCC**. Always verify TLS termination, key custody boundaries, and backup/recovery procedures before deploying outside local development.
 
@@ -36,11 +36,14 @@ This guide documents production configuration for **HalfLifeFS**, **Control Cent
 
 ## 3. OIDC / Short-Lived Authentication & TLS Reverse Proxy
 
-1. Configure OIDC JWT verification on `backend/server.py`:
+1. Configure mandatory OIDC JWT verification (`ISSUER` and `AUDIENCE` are required at startup) and optional IdP claim mapping on `backend/server.py`:
    ```bash
    export SENTINELCORE_OIDC_JWKS_URL="https://idp.internal.example/.well-known/jwks.json"
    export SENTINELCORE_OIDC_ISSUER="https://idp.internal.example/"
    export SENTINELCORE_OIDC_AUDIENCE="sentinelcore-api"
+   export SENTINELCORE_OIDC_ROLE_CLAIM="groups"
+   export SENTINELCORE_OIDC_ORG_CLAIM="tenant"
+   export SENTINELCORE_OIDC_CLAIM_MAP_JSON='{"roles":{"sec-admins":"admin","sec-ops":"operator"},"orgs":{"ext-acme":"acme"}}'
    ```
 2. Issue short-lived local tokens via `POST /api/users` with `"ttl_seconds": 3600`, and immediately revoke compromised users or JWT `jti` values via `POST /api/users/revoke`.
 3. Terminate HTTPS externally using [deploy/Caddyfile](../deploy/Caddyfile) (`SENTINELCORE_TLS_TERMINATED=1` required for non-loopback binds).

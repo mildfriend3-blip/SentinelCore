@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -362,6 +364,107 @@ class TestKmsAndWormCompliance(unittest.TestCase):
             finally:
                 srv.shutdown()
                 srv.server_close()
+
+    def test_interrupted_kek_rotation_recovery_and_backup_restore(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            storage_dir = root / "engine_data"
+            cp_path = root / "checkpoints.jsonl"
+            audit_key_hex = generate_key().hex()
+            prev_audit_env = os.environ.get("SENTINELCORE_AUDIT_KEY")
+            os.environ["SENTINELCORE_AUDIT_KEY"] = audit_key_hex
+            try:
+                k1 = KeyProvider(generate_key(), KeyProviderInfo("explicit-k1", "mem://k1", False))
+                k2 = KeyProvider(generate_key(), KeyProviderInfo("explicit-k2", "mem://k2", False))
+
+                eng = HalfLifeEngine(storage_dir, key_provider=k1, checkpoint_path=cp_path)
+                recs = [
+                    eng.create_record("r1", b"payload-1", actor="ops"),
+                    eng.create_record("r2", b"payload-2", actor="ops"),
+                    eng.create_record("r3", b"payload-3", actor="ops"),
+                ]
+
+                # Inject failure partway through KEK rotation after record #1 is rewrapped
+                orig_wrap = k2.wrap_dek
+                wrap_calls = 0
+
+                def flaky_wrap(dek: bytes, aad: bytes = b"") -> tuple[bytes, bytes]:
+                    nonlocal wrap_calls
+                    wrap_calls += 1
+                    if wrap_calls == 2:
+                        raise RuntimeError("Simulated KMS transient failure during KEK rotation")
+                    return orig_wrap(dek, aad)
+
+                k2.wrap_dek = flaky_wrap  # type: ignore[method-assign]
+                with self.assertRaises(RuntimeError):
+                    eng.rotate_kek(new_key_provider=k2, actor="secops")
+                k2.wrap_dek = orig_wrap  # type: ignore[method-assign]
+
+                # Verify FAILED rotation state & durable KEK_ROTATION_FAILED audit event
+                rot_row = eng.conn.execute(
+                    "SELECT status, target_version, rotated_records FROM kek_rotations ORDER BY started_at DESC LIMIT 1"
+                ).fetchone()
+                self.assertEqual(rot_row, ("FAILED", 2, 1))
+                events = eng.audit.list_events(limit=20)
+                self.assertTrue(any(ev["event_type"] == "KEK_ROTATION_FAILED" for ev in events))
+                self.assertTrue(eng.audit.verify_chain()["valid"])
+                eng.close()
+
+                # Reopen engine after crash/restart in half-rotated state:
+                # 1 record already at kek_version=2 (k2), 2 records still at kek_version=1 (k1).
+                reopened = HalfLifeEngine(
+                    storage_dir,
+                    key_provider=k1,
+                    previous_key_providers={2: k2},
+                    checkpoint_path=cp_path,
+                )
+                self.assertEqual(reopened.read_record(recs[0]["record_id"], actor="ops"), b"payload-1")
+                self.assertEqual(reopened.read_record(recs[1]["record_id"], actor="ops"), b"payload-2")
+                self.assertEqual(reopened.read_record(recs[2]["record_id"], actor="ops"), b"payload-3")
+
+                # Resume interrupted rotation -> only remaining 2 records rewrapped cleanly
+                resumed = reopened.rotate_kek(new_key_provider=k2, actor="secops", resume=True)
+                self.assertTrue(resumed["resumed"])
+                self.assertEqual(resumed["rotated_records"], 2)
+                self.assertEqual(resumed["total_rotated_in_cycle"], 3)
+                self.assertEqual(resumed["max_kek_version"], 2)
+                for idx, rec in enumerate(recs, start=1):
+                    self.assertEqual(reopened.read_record(rec["record_id"], actor="ops"), f"payload-{idx}".encode())
+
+                # Post-rotation created record inherits kek_version=2
+                r4 = reopened.create_record("r4-post-rot", b"payload-4", actor="ops")
+                r4_ver = reopened.conn.execute(
+                    "SELECT kek_version FROM keystore WHERE record_id = ?", (r4["record_id"],)
+                ).fetchone()[0]
+                self.assertEqual(r4_ver, 2)
+                self.assertTrue(reopened.audit.verify_chain()["valid"])
+
+                # Hot SQLite backup & restore after rotation
+                backup_dir = root / "restored_engine"
+                (backup_dir / "vault").mkdir(parents=True, exist_ok=True)
+                dst_conn = sqlite3.connect(str(backup_dir / "halflife.db"))
+                try:
+                    reopened.conn.backup(dst_conn)
+                finally:
+                    dst_conn.close()
+                for blob_file in (storage_dir / "vault").glob("*.bin"):
+                    shutil.copy2(blob_file, backup_dir / "vault" / blob_file.name)
+                reopened.close()
+
+                # Restored DB works purely with k2 (without k1!), passes audit chain, and isolates k1
+                restored = HalfLifeEngine(backup_dir, key_provider=k2, checkpoint_path=cp_path)
+                for idx, rec in enumerate(recs, start=1):
+                    self.assertEqual(restored.read_record(rec["record_id"], actor="auditor"), f"payload-{idx}".encode())
+                self.assertEqual(restored.read_record(r4["record_id"], actor="auditor"), b"payload-4")
+                chain_check = restored.audit.verify_chain()
+                self.assertTrue(chain_check["valid"])
+                self.assertTrue(chain_check["hmac_verified"])
+                restored.close()
+            finally:
+                if prev_audit_env is None:
+                    os.environ.pop("SENTINELCORE_AUDIT_KEY", None)
+                else:
+                    os.environ["SENTINELCORE_AUDIT_KEY"] = prev_audit_env
 
 
 if __name__ == "__main__":

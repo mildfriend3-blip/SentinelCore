@@ -94,7 +94,7 @@ def render_research_paper_metrics(data: dict[str, Any]) -> str:
             f"  - `{name}` (`{wf['baseline_avg_ms']}ms` base, `N=30`): `{wf['execution_time_overhead_pct']:+.2f}%` (`full`) → **`{wb['execution_time_overhead_pct']:+.2f}%`** (`balanced`, `95% CI [{ci[0]}, {ci[1]}]ms`, `{skipped}` hot ops skipped)"
         )
     lines.extend([
-        f"  - `xorshift_cipher.c` (`N=15`/`N=9`): `{xor_f['execution_time_overhead_pct']:+.2f}%` (`full`) → **`{xor_b['execution_time_overhead_pct']:+.2f}%`** (`balanced`, `{xor_b['ir_metrics'].get('skipped_hot_loop_ops', 0)}` hot ops skipped)",
+        f"  - `xorshift_cipher.c` (`N=30` + 3 warmup): `{xor_f['execution_time_overhead_pct']:+.2f}%` (`full`) → **`{xor_b['execution_time_overhead_pct']:+.2f}%`** (`balanced`, `95% CI [{xor_b.get('mirage_timing_stats', {}).get('ci95_ms', [0, 0])[0]}, {xor_b.get('mirage_timing_stats', {}).get('ci95_ms', [0, 0])[1]}]ms`, `{xor_b['ir_metrics'].get('skipped_hot_loop_ops', 0)}` hot ops skipped)",
         "- **40-Kernel Stripped-ELF, Constant Blinding & CFG Validation:**",
         f"  - Behaviour preservation: `{deobf['corpus_size']} / {deobf['corpus_size']}` (`100%`)",
         f"  - Stripped ELF (`-s`) machine instructions / bool-arith expansion: `+{deobf['avg_stripped_binary_instruction_expansion_pct']}%` / `+{deobf['avg_stripped_binary_bool_arith_expansion_pct']}%`",

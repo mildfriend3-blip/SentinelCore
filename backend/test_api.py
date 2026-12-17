@@ -15,7 +15,8 @@ import urllib.request
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
 ROOT = Path(__file__).resolve().parents[1]
 TMP_DATA = tempfile.TemporaryDirectory()
@@ -390,6 +391,138 @@ class TestControlCenterAPI(unittest.TestCase):
                 200,
             )
             self.assertEqual(self._req("/api/whoami", token=valid_jwt)[0], 401)
+
+            # 4. Standards-compliant ES256 (64-byte raw R || S) verification, key/alg confusion, & claim mapping
+            ec_priv = ec.generate_private_key(ec.SECP256R1())
+            ec_wrong_priv = ec.generate_private_key(ec.SECP256R1())
+            ec_pub = ec_priv.public_key().public_numbers()
+
+            def _ec_coord_b64u(v: int) -> str:
+                return _b64u(v.to_bytes(32, "big"))
+
+            ec_jwks = {
+                "keys": [
+                    {
+                        "kty": "EC",
+                        "crv": "P-256",
+                        "kid": "es256-k1",
+                        "alg": "ES256",
+                        "use": "sig",
+                        "x": _ec_coord_b64u(ec_pub.x),
+                        "y": _ec_coord_b64u(ec_pub.y),
+                    }
+                ]
+            }
+
+            def _mint_es256(
+                claims: dict,
+                signing_key: ec.EllipticCurvePrivateKey = ec_priv,
+                *,
+                alg: str = "ES256",
+                kid: str | None = "es256-k1",
+                raw_r_s: bool = True,
+            ) -> str:
+                hdr_obj: dict[str, str] = {"alg": alg, "typ": "JWT"}
+                if kid is not None:
+                    hdr_obj["kid"] = kid
+                hdr = _b64u(json.dumps(hdr_obj).encode("utf-8"))
+                pl = _b64u(json.dumps(claims).encode("utf-8"))
+                der_sig = signing_key.sign(f"{hdr}.{pl}".encode("ascii"), ec.ECDSA(hashes.SHA256()))
+                if raw_r_s:
+                    r_int, s_int = decode_dss_signature(der_sig)
+                    sig_bytes = r_int.to_bytes(32, "big") + s_int.to_bytes(32, "big")
+                else:
+                    sig_bytes = der_sig
+                return f"{hdr}.{pl}.{_b64u(sig_bytes)}"
+
+            AUTH.oidc_verifier = OidcJwtVerifier(
+                jwks_json=json.dumps(ec_jwks),
+                issuer="https://idp.es256.test",
+                audience="sentinelcore-prod-api",
+                role_claim="groups",
+                org_claim="tenant",
+                role_map={"sec-operators": "operator"},
+                org_map={"ext-acme": "acme"},
+            )
+
+            valid_es256 = _mint_es256(
+                {
+                    "sub": "ec-ops-user",
+                    "groups": ["sec-operators"],
+                    "tenant": "ext-acme",
+                    "iss": "https://idp.es256.test",
+                    "aud": "sentinelcore-prod-api",
+                    "jti": "es256-jti-1",
+                    "exp": now + 120,
+                }
+            )
+            c_es, who_es, _ = self._req("/api/whoami", token=valid_es256)
+            self.assertEqual(c_es, 200)
+            self.assertEqual(who_es["auth_mode"], "oidc-jwt")
+            self.assertEqual(who_es["role"], "operator")
+            self.assertEqual(who_es["org_id"], "acme")
+
+            # Reject wrong signing key, DER instead of raw R||S, wrong alg, alg=none, wrong/missing kid, unmapped group/tenant, missing/bad iss/aud
+            es256_rejects = [
+                _mint_es256(
+                    {"sub": "ec-ops", "groups": ["sec-operators"], "tenant": "ext-acme", "iss": "https://idp.es256.test", "aud": "sentinelcore-prod-api", "exp": now + 60},
+                    signing_key=ec_wrong_priv,
+                ),
+                _mint_es256(
+                    {"sub": "ec-ops", "groups": ["sec-operators"], "tenant": "ext-acme", "iss": "https://idp.es256.test", "aud": "sentinelcore-prod-api", "exp": now + 60},
+                    raw_r_s=False,
+                ),
+                _mint_es256(
+                    {"sub": "ec-ops", "groups": ["sec-operators"], "tenant": "ext-acme", "iss": "https://idp.es256.test", "aud": "sentinelcore-prod-api", "exp": now + 60},
+                    alg="RS256",
+                ),
+                _mint_es256(
+                    {"sub": "ec-ops", "groups": ["sec-operators"], "tenant": "ext-acme", "iss": "https://idp.es256.test", "aud": "sentinelcore-prod-api", "exp": now + 60},
+                    alg="none",
+                ),
+                _mint_es256(
+                    {"sub": "ec-ops", "groups": ["sec-operators"], "tenant": "ext-acme", "iss": "https://idp.es256.test", "aud": "sentinelcore-prod-api", "exp": now + 60},
+                    kid="wrong-kid",
+                ),
+                _mint_es256(
+                    {"sub": "ec-ops", "groups": ["sec-operators"], "tenant": "ext-acme", "iss": "https://idp.es256.test", "aud": "sentinelcore-prod-api", "exp": now + 60},
+                    kid=None,
+                ),
+                _mint_es256(
+                    {"sub": "ec-ops", "groups": ["unmapped-group"], "tenant": "ext-acme", "iss": "https://idp.es256.test", "aud": "sentinelcore-prod-api", "exp": now + 60},
+                ),
+                _mint_es256(
+                    {"sub": "ec-ops", "groups": ["sec-operators"], "tenant": "unmapped-tenant", "iss": "https://idp.es256.test", "aud": "sentinelcore-prod-api", "exp": now + 60},
+                ),
+                _mint_es256(
+                    {"sub": "ec-ops", "groups": ["sec-operators"], "tenant": "ext-acme", "aud": "sentinelcore-prod-api", "exp": now + 60},
+                ),
+                _mint_es256(
+                    {"sub": "ec-ops", "groups": ["sec-operators"], "tenant": "ext-acme", "iss": "https://idp.es256.test", "exp": now + 60},
+                ),
+                valid_es256[:-4] + "ZZZZ",
+            ]
+            for bad_es in es256_rejects:
+                self.assertEqual(self._req("/api/whoami", token=bad_es)[0], 401)
+
+            # 5. Mandatory OIDC startup configuration validation
+            with self.assertRaises(ValueError):
+                OidcJwtVerifier(jwks_json=json.dumps(ec_jwks), issuer="", audience="aud")
+            with self.assertRaises(ValueError):
+                OidcJwtVerifier(jwks_json=json.dumps(ec_jwks), issuer="https://idp", audience="")
+            saved_env = {k: os.environ.get(k) for k in ("SENTINELCORE_OIDC_JWKS_JSON", "SENTINELCORE_OIDC_ISSUER", "SENTINELCORE_OIDC_AUDIENCE")}
+            try:
+                os.environ["SENTINELCORE_OIDC_JWKS_JSON"] = json.dumps(ec_jwks)
+                os.environ.pop("SENTINELCORE_OIDC_ISSUER", None)
+                os.environ.pop("SENTINELCORE_OIDC_AUDIENCE", None)
+                with self.assertRaises(ValueError):
+                    OidcJwtVerifier.from_env()
+            finally:
+                for k, v in saved_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
         finally:
             AUTH.oidc_verifier = prev_verifier
 

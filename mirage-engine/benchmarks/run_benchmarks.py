@@ -190,8 +190,8 @@ def benchmark_sample(
 def run_all(opt_levels: tuple[str, ...] = ("-O0", "-O2", "-O3")) -> dict[str, Any]:
     samples = sorted(SAMPLES_DIR.glob("*.c"))
     workloads = sorted(WORKLOADS_DIR.glob("*.c")) if WORKLOADS_DIR.exists() else []
-    primary_results = [benchmark_sample(s, opt_level="-O2", runs=15, warmup=2, profile="full") for s in samples]
-    selective_results = [benchmark_sample(s, opt_level="-O2", runs=9, warmup=2, profile="balanced") for s in samples]
+    primary_results = [benchmark_sample(s, opt_level="-O2", runs=30, warmup=3, profile="full") for s in samples]
+    selective_results = [benchmark_sample(s, opt_level="-O2", runs=30, warmup=3, profile="balanced") for s in samples]
     workload_full = [benchmark_sample(w, opt_level="-O2", runs=30, warmup=3, profile="full") for w in workloads]
     workload_bal = [benchmark_sample(w, opt_level="-O2", runs=30, warmup=3, profile="balanced") for w in workloads]
     matrix_results = []

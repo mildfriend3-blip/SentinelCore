@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import secrets
 import sqlite3
 import threading
 import time
@@ -67,6 +68,7 @@ class HalfLifeEngine:
         checkpoint_sink: CheckpointSink | None = None,
         strict_checkpoints: bool | None = None,
         key_provider: KeyProvider | None = None,
+        previous_key_providers: dict[int, KeyProvider] | list[KeyProvider] | None = None,
     ) -> None:
         self.base_dir = Path(base_dir)
         self.vault_dir = self.base_dir / "vault"
@@ -76,6 +78,12 @@ class HalfLifeEngine:
 
         self.key_provider = key_provider or resolve_key_provider(self.base_dir, explicit_master_key=master_key)
         self._kek = getattr(self.key_provider, "_master_key", None) and self.key_provider.kek or b""
+        if isinstance(previous_key_providers, dict):
+            self._previous_key_providers: dict[int, KeyProvider] = {int(k): v for k, v in previous_key_providers.items()}
+        elif isinstance(previous_key_providers, list):
+            self._previous_key_providers = {idx + 1: v for idx, v in enumerate(previous_key_providers)}
+        else:
+            self._previous_key_providers = {}
 
         self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self.conn.execute("PRAGMA journal_mode = WAL;")
@@ -148,6 +156,17 @@ class HalfLifeEngine:
                     dek_sha256_prefix TEXT NOT NULL,
                     destroyed INTEGER NOT NULL DEFAULT 0,
                     kek_version INTEGER NOT NULL DEFAULT 1
+                );
+
+                CREATE TABLE IF NOT EXISTS kek_rotations (
+                    rotation_id TEXT PRIMARY KEY,
+                    started_at REAL NOT NULL,
+                    completed_at REAL,
+                    target_version INTEGER NOT NULL,
+                    total_records INTEGER NOT NULL,
+                    rotated_records INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL,
+                    error_message TEXT
                 );
                 """
             )
@@ -292,12 +311,16 @@ class HalfLifeEngine:
                     str(blob_path),
                 ),
             )
+            cur_ver_row = self.conn.execute(
+                "SELECT COALESCE(MAX(target_version), 1) FROM kek_rotations WHERE status = 'COMPLETED'"
+            ).fetchone()
+            cur_kek_ver = max(1, int(cur_ver_row[0]) if cur_ver_row else 1)
             self.conn.execute(
                 """
                 INSERT INTO keystore (record_id, wrap_nonce, wrapped_dek, dek_sha256_prefix, destroyed, kek_version)
-                VALUES (?, ?, ?, ?, 0, 1)
+                VALUES (?, ?, ?, ?, 0, ?)
                 """,
-                (record_id, wrap_nonce, wrapped_dek, dek_prefix),
+                (record_id, wrap_nonce, wrapped_dek, dek_prefix, cur_kek_ver),
             )
             self.conn.commit()
 
@@ -377,17 +400,17 @@ class HalfLifeEngine:
 
             row = self.conn.execute(
                 """
-                SELECT r.policy_id, r.blob_nonce, r.blob_path, k.wrap_nonce, k.wrapped_dek
+                SELECT r.policy_id, r.blob_nonce, r.blob_path, k.wrap_nonce, k.wrapped_dek, k.kek_version
                 FROM records r
                 JOIN keystore k ON r.record_id = k.record_id
                 WHERE r.record_id = ?
                 """,
                 (record_id,),
             ).fetchone()
-            policy_id, blob_nonce, blob_path, wrap_nonce, wrapped_dek = row
+            policy_id, blob_nonce, blob_path, wrap_nonce, wrapped_dek, kek_version = row
             aad = self._aad(record_id, policy_id)
 
-            dek_buf = bytearray(self.key_provider.unwrap_dek(wrap_nonce, wrapped_dek, aad))
+            dek_buf = bytearray(self._unwrap_with_version(wrap_nonce, wrapped_dek, aad, int(kek_version)))
             try:
                 ciphertext = Path(blob_path).read_bytes()
                 plaintext = decrypt_bytes(bytes(dek_buf), blob_nonce, ciphertext, aad=aad)
@@ -425,23 +448,37 @@ class HalfLifeEngine:
             )
             return self.get_record(record_id)
 
+    def _unwrap_with_version(
+        self,
+        wrap_nonce: bytes,
+        wrapped_dek: bytes,
+        aad: bytes,
+        kek_version: int,
+    ) -> bytes:
+        candidates: list[KeyProvider] = []
+        if kek_version in self._previous_key_providers:
+            candidates.append(self._previous_key_providers[kek_version])
+        candidates.append(self.key_provider)
+        for p in self._previous_key_providers.values():
+            if p not in candidates:
+                candidates.append(p)
+        last_err: Exception | None = None
+        for provider in candidates:
+            try:
+                return provider.unwrap_dek(wrap_nonce, wrapped_dek, aad)
+            except Exception as exc:  # noqa: BLE001
+                last_err = exc
+        assert last_err is not None
+        raise last_err
+
     def rotate_kek(
         self,
         new_key_provider: KeyProvider | None = None,
         actor: str = "system",
+        resume: bool = True,
     ) -> dict[str, Any]:
-        """Rotate KEK across all active (non-destroyed) records without re-encrypting payloads."""
+        """Resumable KEK rotation across active records without re-encrypting payloads."""
         with self._lock:
-            rows = self.conn.execute(
-                """
-                SELECT r.record_id, r.policy_id, r.org_id, k.wrap_nonce, k.wrapped_dek, k.kek_version
-                FROM records r
-                JOIN keystore k ON r.record_id = k.record_id
-                WHERE k.destroyed = 0 AND r.status = 'ACTIVE'
-                ORDER BY r.created_at ASC
-                """
-            ).fetchall()
-
             old_provider = self.key_provider
             target_provider = new_key_provider or old_provider
             in_place_vault = (
@@ -452,34 +489,116 @@ class HalfLifeEngine:
             if new_key_provider is None and not in_place_vault:
                 raise ValueError("Provide new_key_provider or use a KeyProvider supporting in-place rotate_key()")
 
-            if in_place_vault:
-                old_provider.rotate_key()
-
-            rewrapped: list[tuple[bytes, bytes, int, str]] = []
-            max_ver = 1
-            for rec_id, policy_id, _org_id, w_nonce, w_dek, k_ver in rows:
-                aad = self._aad(rec_id, policy_id)
-                next_ver = int(k_ver) + 1
-                if in_place_vault:
-                    new_nonce, new_wrapped = old_provider.rewrap_dek(w_nonce, w_dek, aad)
-                else:
-                    dek_buf = bytearray(old_provider.unwrap_dek(w_nonce, w_dek, aad))
-                    try:
-                        new_nonce, new_wrapped = target_provider.wrap_dek(bytes(dek_buf), aad)
-                    finally:
-                        secure_zero(dek_buf)
-                max_ver = max(max_ver, next_ver)
-                rewrapped.append((new_nonce, new_wrapped, next_ver, rec_id))
-
-            for new_nonce, new_wrapped, next_ver, rec_id in rewrapped:
+            inc = (
                 self.conn.execute(
                     """
-                    UPDATE keystore
-                    SET wrap_nonce = ?, wrapped_dek = ?, kek_version = ?
-                    WHERE record_id = ? AND destroyed = 0
-                    """,
-                    (new_nonce, new_wrapped, next_ver, rec_id),
+                    SELECT rotation_id, target_version, rotated_records
+                    FROM kek_rotations
+                    WHERE status IN ('IN_PROGRESS', 'FAILED')
+                    ORDER BY started_at DESC
+                    LIMIT 1
+                    """
+                ).fetchone()
+                if resume
+                else None
+            )
+
+            resuming = inc is not None
+            if inc is not None:
+                rotation_id, target_version, already_rotated = str(inc[0]), int(inc[1]), int(inc[2])
+                self.conn.execute(
+                    "UPDATE kek_rotations SET status = 'IN_PROGRESS', error_message = NULL WHERE rotation_id = ?",
+                    (rotation_id,),
                 )
+                self.conn.commit()
+            else:
+                cur_max_row = self.conn.execute(
+                    "SELECT COALESCE(MAX(kek_version), 1) FROM keystore WHERE destroyed = 0"
+                ).fetchone()
+                target_version = int(cur_max_row[0]) + 1
+                already_rotated = 0
+                rotation_id = f"rot_{secrets.token_hex(6)}"
+                if in_place_vault:
+                    old_provider.rotate_key()
+                total_active = self.conn.execute(
+                    """
+                    SELECT COUNT(*) FROM records r
+                    JOIN keystore k ON r.record_id = k.record_id
+                    WHERE k.destroyed = 0 AND r.status = 'ACTIVE' AND k.kek_version < ?
+                    """,
+                    (target_version,),
+                ).fetchone()[0]
+                self.conn.execute(
+                    """
+                    INSERT INTO kek_rotations (rotation_id, started_at, target_version, total_records, rotated_records, status)
+                    VALUES (?, ?, ?, ?, 0, 'IN_PROGRESS')
+                    """,
+                    (rotation_id, time.time(), target_version, int(total_active)),
+                )
+                self.conn.commit()
+
+            rows = self.conn.execute(
+                """
+                SELECT r.record_id, r.policy_id, r.org_id, k.wrap_nonce, k.wrapped_dek, k.kek_version
+                FROM records r
+                JOIN keystore k ON r.record_id = k.record_id
+                WHERE k.destroyed = 0 AND r.status = 'ACTIVE' AND k.kek_version < ?
+                ORDER BY r.created_at ASC
+                """,
+                (target_version,),
+            ).fetchall()
+
+            rotated_now = 0
+            try:
+                for rec_id, policy_id, _org_id, w_nonce, w_dek, k_ver in rows:
+                    aad = self._aad(rec_id, policy_id)
+                    if in_place_vault:
+                        new_nonce, new_wrapped = old_provider.rewrap_dek(w_nonce, w_dek, aad)
+                    else:
+                        dek_buf = bytearray(self._unwrap_with_version(w_nonce, w_dek, aad, int(k_ver)))
+                        try:
+                            new_nonce, new_wrapped = target_provider.wrap_dek(bytes(dek_buf), aad)
+                        finally:
+                            secure_zero(dek_buf)
+                    self.conn.execute(
+                        """
+                        UPDATE keystore
+                        SET wrap_nonce = ?, wrapped_dek = ?, kek_version = ?
+                        WHERE record_id = ? AND destroyed = 0
+                        """,
+                        (new_nonce, new_wrapped, target_version, rec_id),
+                    )
+                    rotated_now += 1
+                    self.conn.execute(
+                        "UPDATE kek_rotations SET rotated_records = ? WHERE rotation_id = ?",
+                        (already_rotated + rotated_now, rotation_id),
+                    )
+                    self.conn.commit()
+            except Exception as exc:
+                self.conn.execute(
+                    "UPDATE kek_rotations SET status = 'FAILED', error_message = ? WHERE rotation_id = ?",
+                    (str(exc), rotation_id),
+                )
+                self.conn.commit()
+                self.audit.append(
+                    "KEK_ROTATION_FAILED",
+                    "keystore",
+                    actor,
+                    {
+                        "rotation_id": rotation_id,
+                        "target_version": target_version,
+                        "rotated_this_attempt": rotated_now,
+                        "remaining_records": len(rows) - rotated_now,
+                        "error": str(exc),
+                    },
+                    org_id="default",
+                )
+                raise
+
+            self.conn.execute(
+                "UPDATE kek_rotations SET status = 'COMPLETED', completed_at = ? WHERE rotation_id = ?",
+                (time.time(), rotation_id),
+            )
             self.conn.commit()
 
             self.key_provider = target_provider
@@ -490,18 +609,24 @@ class HalfLifeEngine:
                 "keystore",
                 actor,
                 {
+                    "rotation_id": rotation_id,
+                    "resumed": resuming,
                     "old_provider_type": old_provider.info.provider_type,
                     "new_provider_type": target_provider.info.provider_type,
-                    "rotated_records": len(rewrapped),
-                    "max_kek_version": max_ver,
+                    "rotated_records": rotated_now,
+                    "total_rotated_in_cycle": already_rotated + rotated_now,
+                    "max_kek_version": target_version,
                 },
                 org_id="default",
             )
             return {
-                "rotated_records": len(rewrapped),
+                "rotation_id": rotation_id,
+                "resumed": resuming,
+                "rotated_records": rotated_now,
+                "total_rotated_in_cycle": already_rotated + rotated_now,
                 "old_provider_type": old_provider.info.provider_type,
                 "new_provider_type": target_provider.info.provider_type,
-                "max_kek_version": max_ver,
+                "max_kek_version": target_version,
             }
 
     def destroy_record_key(

@@ -18,6 +18,7 @@ from typing import Any
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
+from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
 ROLE_PERMISSIONS: dict[str, set[str]] = {
     "reader": {"policies:list", "records:list", "records:read", "benchmarks:view"},
@@ -96,8 +97,19 @@ def _jwk_to_public_key(jwk: dict[str, Any]) -> Any:
     raise ValueError(f"Unsupported JWK type: {kty}")
 
 
+def _jwt_es256_sig_to_der(sig: bytes) -> bytes:
+    """Convert a JWT ES256 raw 64-byte IEEE P1363 (R || S) signature to ASN.1 DER."""
+    if len(sig) != 64:
+        raise ValueError("ES256 signature must be 64-byte raw R||S")
+    r = int.from_bytes(sig[:32], "big")
+    s = int.from_bytes(sig[32:], "big")
+    if r <= 0 or s <= 0:
+        raise ValueError("Invalid ES256 signature scalar")
+    return encode_dss_signature(r, s)
+
+
 class OidcJwtVerifier:
-    """Stateless OIDC/JWT Bearer token verifier supporting HS256, RS256, and ES256 JWKS."""
+    """Strict stateless OIDC/JWT Bearer token verifier supporting HS256, RS256, and ES256 JWKS."""
 
     def __init__(
         self,
@@ -105,14 +117,38 @@ class OidcJwtVerifier:
         hs256_secret: str | None = None,
         jwks_json: str | None = None,
         jwks_url: str | None = None,
-        issuer: str | None = None,
-        audience: str | None = None,
+        issuer: str,
+        audience: str,
+        role_claim: str = "role",
+        org_claim: str = "org_id",
+        role_map: dict[str, str] | None = None,
+        org_map: dict[str, str] | None = None,
     ) -> None:
+        clean_issuer = (issuer or "").strip()
+        clean_audience = (audience or "").strip()
+        if not clean_issuer or not clean_audience:
+            raise ValueError("OIDC verifier requires non-empty 'issuer' and 'audience'")
+        if not (hs256_secret or jwks_json or jwks_url):
+            raise ValueError("OIDC verifier requires at least one key source (hs256_secret, jwks_json, or jwks_url)")
+
+        validated_role_map: dict[str, str] | None = None
+        if role_map is not None:
+            validated_role_map = {}
+            for src_val, target_role in role_map.items():
+                if target_role not in ROLE_PERMISSIONS:
+                    raise ValueError(f"Invalid mapped role '{target_role}' in role_map")
+                validated_role_map[str(src_val)] = str(target_role)
+
         self.hs256_secret = hs256_secret
         self.jwks_url = jwks_url
-        self.issuer = issuer
-        self.audience = audience
+        self.issuer = clean_issuer
+        self.audience = clean_audience
+        self.role_claim = (role_claim or "role").strip()
+        self.org_claim = (org_claim or "org_id").strip()
+        self.role_map = validated_role_map
+        self.org_map = {str(k): str(v) for k, v in org_map.items()} if org_map is not None else None
         self._keys: dict[str, dict[str, Any]] = {}
+        self._has_explicit_kids = False
         if jwks_json:
             self._load_jwks(json.loads(jwks_json))
 
@@ -121,32 +157,128 @@ class OidcJwtVerifier:
         hs = os.environ.get("SENTINELCORE_OIDC_HS256_SECRET")
         jwks_json = os.environ.get("SENTINELCORE_OIDC_JWKS_JSON")
         jwks_url = os.environ.get("SENTINELCORE_OIDC_JWKS_URL")
-        if not (hs or jwks_json or jwks_url):
+        issuer = os.environ.get("SENTINELCORE_OIDC_ISSUER")
+        audience = os.environ.get("SENTINELCORE_OIDC_AUDIENCE")
+        role_claim = os.environ.get("SENTINELCORE_OIDC_ROLE_CLAIM", "role")
+        org_claim = os.environ.get("SENTINELCORE_OIDC_ORG_CLAIM", "org_id")
+        claim_map_raw = os.environ.get("SENTINELCORE_OIDC_CLAIM_MAP_JSON")
+
+        any_set = any(
+            bool(v and v.strip())
+            for v in (hs, jwks_json, jwks_url, issuer, audience, claim_map_raw)
+        )
+        if not any_set:
             return None
+        if not (hs or jwks_json or jwks_url):
+            raise ValueError(
+                "Incomplete OIDC configuration: set SENTINELCORE_OIDC_JWKS_JSON, SENTINELCORE_OIDC_JWKS_URL, or SENTINELCORE_OIDC_HS256_SECRET"
+            )
+        if not (issuer and issuer.strip()) or not (audience and audience.strip()):
+            raise ValueError(
+                "Incomplete OIDC configuration: SENTINELCORE_OIDC_ISSUER and SENTINELCORE_OIDC_AUDIENCE are mandatory"
+            )
+
+        role_map: dict[str, str] | None = None
+        org_map: dict[str, str] | None = None
+        if claim_map_raw:
+            parsed_map = json.loads(claim_map_raw)
+            if not isinstance(parsed_map, dict):
+                raise ValueError("SENTINELCORE_OIDC_CLAIM_MAP_JSON must be a JSON object")
+            if "roles" in parsed_map:
+                if not isinstance(parsed_map["roles"], dict):
+                    raise ValueError("SENTINELCORE_OIDC_CLAIM_MAP_JSON.roles must be an object")
+                role_map = parsed_map["roles"]
+            if "orgs" in parsed_map:
+                if not isinstance(parsed_map["orgs"], dict):
+                    raise ValueError("SENTINELCORE_OIDC_CLAIM_MAP_JSON.orgs must be an object")
+                org_map = parsed_map["orgs"]
+
         return cls(
             hs256_secret=hs,
             jwks_json=jwks_json,
             jwks_url=jwks_url,
-            issuer=os.environ.get("SENTINELCORE_OIDC_ISSUER"),
-            audience=os.environ.get("SENTINELCORE_OIDC_AUDIENCE"),
+            issuer=issuer,
+            audience=audience,
+            role_claim=role_claim,
+            org_claim=org_claim,
+            role_map=role_map,
+            org_map=org_map,
         )
 
     def _load_jwks(self, doc: dict[str, Any]) -> None:
-        for idx, k in enumerate(doc.get("keys", [])):
-            kid = str(k.get("kid") or f"_idx_{idx}")
-            self._keys[kid] = k
+        keys = doc.get("keys", [])
+        if not isinstance(keys, list) or not keys:
+            raise ValueError("JWKS document must include a non-empty 'keys' list")
+        for idx, k in enumerate(keys):
+            raw_kid = k.get("kid")
+            if raw_kid:
+                self._has_explicit_kids = True
+                self._keys[str(raw_kid)] = k
+            else:
+                self._keys[f"_idx_{idx}"] = k
 
     def _resolve_jwk(self, kid: str | None) -> dict[str, Any] | None:
-        if kid and kid in self._keys:
-            return self._keys[kid]
-        if self.jwks_url:
+        if kid:
+            clean_kid = str(kid)
+            if clean_kid in self._keys:
+                return self._keys[clean_kid]
+            if self.jwks_url:
+                with urllib.request.urlopen(self.jwks_url, timeout=3.0) as resp:
+                    self._load_jwks(json.loads(resp.read().decode("utf-8")))
+                if clean_kid in self._keys:
+                    return self._keys[clean_kid]
+            return None
+
+        # Reject missing kid if JWKS defines multiple keys or explicit kid entries
+        if self.jwks_url and not self._keys:
             with urllib.request.urlopen(self.jwks_url, timeout=3.0) as resp:
                 self._load_jwks(json.loads(resp.read().decode("utf-8")))
-            if kid and kid in self._keys:
-                return self._keys[kid]
-        if not kid and self._keys:
+        if not self._has_explicit_kids and len(self._keys) == 1:
             return next(iter(self._keys.values()))
         return None
+
+    def map_claims(self, claims: dict[str, Any]) -> tuple[str, str, str] | None:
+        """Map verified IdP claims to (username, org_id, role), failing closed on unmapped claims."""
+        sub = str(claims.get("preferred_username") or claims.get("sub") or "").strip()
+        if not sub:
+            return None
+
+        raw_role_claim = claims.get(self.role_claim)
+        raw_roles = (
+            [str(x) for x in raw_role_claim]
+            if isinstance(raw_role_claim, list)
+            else ([str(raw_role_claim)] if raw_role_claim is not None else [])
+        )
+        if not raw_roles:
+            return None
+
+        resolved_role: str | None = None
+        if self.role_map is not None:
+            for item in raw_roles:
+                mapped = self.role_map.get(item)
+                if mapped and mapped in ROLE_PERMISSIONS:
+                    resolved_role = mapped
+                    break
+        else:
+            for item in raw_roles:
+                if item in ROLE_PERMISSIONS:
+                    resolved_role = item
+                    break
+        if not resolved_role:
+            return None
+
+        raw_org = claims.get(self.org_claim)
+        if raw_org is None and self.org_claim == "org_id":
+            raw_org = claims.get("tenant_id")
+        org_str = str(raw_org or "").strip()
+        if not org_str:
+            return None
+        if self.org_map is not None:
+            org_str = self.org_map.get(org_str, "")
+            if not org_str:
+                return None
+
+        return sub, org_str, resolved_role
 
     def verify(self, token: str) -> dict[str, Any] | None:
         parts = token.split(".")
@@ -157,6 +289,13 @@ class OidcJwtVerifier:
             claims = json.loads(_b64u_decode(parts[1]).decode("utf-8"))
             sig = _b64u_decode(parts[2])
         except Exception:
+            return None
+        if not isinstance(hdr, dict) or not isinstance(claims, dict):
+            return None
+        if hdr.get("crit"):
+            return None
+        typ = hdr.get("typ")
+        if typ is not None and str(typ).lower() not in ("jwt", "at+jwt"):
             return None
 
         signing_input = f"{parts[0]}.{parts[1]}".encode("ascii")
@@ -171,33 +310,46 @@ class OidcJwtVerifier:
             jwk = self._resolve_jwk(hdr.get("kid"))
             if not jwk:
                 return None
+            jwk_use = jwk.get("use")
+            if jwk_use is not None and jwk_use != "sig":
+                return None
+            jwk_alg = jwk.get("alg")
+            if jwk_alg is not None and jwk_alg != alg:
+                return None
+            if alg == "RS256" and jwk.get("kty") != "RSA":
+                return None
+            if alg == "ES256" and (jwk.get("kty") != "EC" or jwk.get("crv") != "P-256"):
+                return None
             try:
                 pub = _jwk_to_public_key(jwk)
                 if alg == "RS256":
                     pub.verify(sig, signing_input, padding.PKCS1v15(), hashes.SHA256())
                 else:
-                    pub.verify(sig, signing_input, ec.ECDSA(hashes.SHA256()))
-            except (InvalidSignature, Exception):
+                    der_sig = _jwt_es256_sig_to_der(sig)
+                    pub.verify(der_sig, signing_input, ec.ECDSA(hashes.SHA256()))
+            except (InvalidSignature, ValueError, Exception):
                 return None
         else:
             return None
 
         now = time.time()
         exp = claims.get("exp")
-        if not isinstance(exp, (int, float)) or now >= float(exp):
+        if isinstance(exp, bool) or not isinstance(exp, (int, float)) or now >= float(exp):
             return None
         nbf = claims.get("nbf")
-        if isinstance(nbf, (int, float)) and now < float(nbf):
-            return None
-        if self.issuer and claims.get("iss") != self.issuer:
-            return None
-        if self.audience:
-            aud = claims.get("aud")
-            if isinstance(aud, list):
-                if self.audience not in aud:
-                    return None
-            elif aud != self.audience:
+        if nbf is not None:
+            if isinstance(nbf, bool) or not isinstance(nbf, (int, float)) or now < float(nbf):
                 return None
+        if claims.get("iss") != self.issuer:
+            return None
+        aud = claims.get("aud")
+        if isinstance(aud, list):
+            if self.audience not in aud:
+                return None
+        elif aud != self.audience:
+            return None
+        if not str(claims.get("sub") or "").strip():
+            return None
         return claims
 
 
@@ -284,13 +436,10 @@ class AuthStore:
                         rev = self.conn.execute("SELECT 1 FROM revoked_jtis WHERE jti = ?", (str(jti),)).fetchone()
                     if rev:
                         return None
-                role = str(claims.get("role", "reader"))
-                if role not in ROLE_PERMISSIONS:
+                mapped = verifier.map_claims(claims)
+                if not mapped:
                     return None
-                sub = str(claims.get("preferred_username") or claims.get("sub") or "").strip()
-                if not sub:
-                    return None
-                org_id = str(claims.get("org_id") or claims.get("tenant_id") or "default")
+                sub, org_id, role = mapped
                 return Principal(
                     username=sub,
                     org_id=org_id,

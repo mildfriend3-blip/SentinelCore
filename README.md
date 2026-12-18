@@ -9,11 +9,11 @@
 3. **SentinelCore Control Center & Supply Chain (`backend/`, `dashboard/`, `.github/`)** — REST API (`v2.0.0-rc.1`) with `AuthStore(production_mode=...)` (blocking static/bootstrap tokens in prod), SSRF/redirect/256KB-capped IP-pinned JWKS fetching (`_resolve_jwks_target`, `_fetch_jwks_document`, blocking IPv4-mapped IPv6/CGNAT & 300s cache TTL, `math.isfinite` on `exp`/`nbf`), bounded `SlidingWindowRateLimiter` (`429 RATE_LIMITED`), strict security headers (`nosniff`, `DENY`, `no-referrer`, `no-store`, `CSP`), non-object JSON validation, `redact_sensitive_text()`, tenant-scoped `OperationTracker` in `/api/dependencies`, `.is_relative_to()` static traversal guard, `v2.0.0-rc.1` GitHub Pages console with explicit Simulated WebCrypto badge, SHA-pinned CI workflows, **CodeQL (`python` + `c-cpp`)**, `pip-audit`, CycloneDX SBOM (`sbom.cdx.json`), and Sigstore OIDC attestations.
 
 <!-- BEGIN_CANONICAL_METRICS:README -->
-> **Canonical Snapshot Metrics (`Android` / `aarch64`, commit `48b7e1c`, `ci_run_id=None`, clean core `True`):**
+> **Canonical Snapshot Metrics (`Android` / `aarch64`, commit `c803c92`, `ci_run_id=None`, clean core `True`):**
 > *(Note: committed JSON reflects local `Android/aarch64` reproduction; GitHub Actions regenerates & Sigstore-attests live `Linux/x86_64` + `Z3`/`radare2` reports on GitHub Pages. Sub-percent negative balanced deltas reflect timing noise, not speedups.)*
-> - **SHA-256 Merkle Batch (`-O2`):** `+130.58%` (`full`) → **`+0.70%`** (`balanced` loop-aware)
+> - **SHA-256 Merkle Batch (`-O2`):** `+117.60%` (`full`) → **`+0.52%`** (`balanced` loop-aware)
 > - **40-Kernel Native CFG & Constant Blinding:** `+86.67%` stripped BB expansion (`r=0.968` vs LLVM `dot-cfg`) | `0/50` (`0.0`) stripped constant exposure
-> - **Structural IR (`opt -O3`) & MBA Pattern Oracle:** `+95.83%` stripped insns | `422 → 137` pattern hits post-`O3`
+> - **Structural IR (`opt -O3`) & MBA Pattern Oracle:** `+95.87%` stripped insns | `422 → 137` pattern hits post-`O3`
 <!-- END_CANONICAL_METRICS:README -->
 
 ## v2.0.0 Candidate Status

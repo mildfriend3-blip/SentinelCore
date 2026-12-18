@@ -19,18 +19,18 @@ SentinelCore pairs a cryptographic data-retention & tamper-evident audit engine 
    - All published numbers across `README.md`, `docs/threat-model.md`, `docs/research-paper.md`, and `docs/benchmark-report.md` are generated automatically from `benchmarks/latest_results.json` and guarded in CI by `benchmarks/test_doc_consistency.py`.
 
 <!-- BEGIN_CANONICAL_METRICS:RESEARCH_PAPER -->
-## 3. Observed Canonical Results (`Android` / `aarch64` / `clang version 21.1.8`, Clean Commit `48b7e1c`, `ci_run_id=None`)
-Derived verbatim from [benchmarks/latest_results.json](../benchmarks/latest_results.json) (`source_tree_sha256=83c7c0ff89bd734c451cf9a88e9c7d69df13ae42d9352e3534538589e4848f3c`). Local commits capture the host snapshot (`Android/aarch64`); GitHub Actions regenerates live `Linux/x86_64` + `Z3` + `radare2` numbers on GitHub Pages. Sub-percent negative `balanced` timing deltas reflect run-to-run measurement noise within stdev, not execution speedups.
+## 3. Observed Canonical Results (`Android` / `aarch64` / `clang version 21.1.8`, Clean Commit `c803c92`, `ci_run_id=None`)
+Derived verbatim from [benchmarks/latest_results.json](../benchmarks/latest_results.json) (`source_tree_sha256=8d929a6b667ef94ce8c3ac7ea161d8e6144e72e41acf31a2d11dcc298d9b3377`). Local commits capture the host snapshot (`Android/aarch64`); GitHub Actions regenerates live `Linux/x86_64` + `Z3` + `radare2` numbers on GitHub Pages. Sub-percent negative `balanced` timing deltas reflect run-to-run measurement noise within stdev, not execution speedups.
 
 - **Fuzz & Formal IR Translation Validation:** `100 / 100` differential fuzz pairs, `nsw`/`nuw`/multi-edge PHI/loop IR tests (`test_llvm_ir_semantics.py`), and fail-closed Alive2-style Z3 IR refinement + path-coverage validation (`test_llvm_formal_translation.py`, strictly distinguishing `sat`/`unsat`/`unknown` across the restricted loop-free integer IR subset) preserved exact semantics.
 - **Workloads `full` vs `balanced` (`-O2`, `internal_clock_monotonic`):**
-  - `matrix_convolve.c` (`28.925ms` base, `N=30` paired): `+121.86%` (`full`) → **`-0.09%`** (`balanced`, paired 95% CI `[-3.26%, +0.17%]`, status `pass`, `39` hot ops skipped)
-  - `sha256_merkle_batch.c` (`29.797ms` base, `N=30` paired): `+130.58%` (`full`) → **`+0.70%`** (`balanced`, paired 95% CI `[-1.55%, +2.99%]`, status `pass`, `50` hot ops skipped)
-  - `spn_stream_cipher.c` (`21.056ms` base, `N=30` paired): `+19.02%` (`full`) → **`-3.89%`** (`balanced`, paired 95% CI `[-2.81%, +0.41%]`, status `pass`, `40` hot ops skipped)
-  - `xorshift_cipher.c` (`N=30` + 3 warmup): `+194.82%` (`full`) → **`+0.51%`** (`balanced`, `95% CI [12.504, 13.381]ms`, `13` hot ops skipped)
+  - `matrix_convolve.c` (`21.38ms` base, `N=30` paired): `+124.78%` (`full`) → **`+0.73%`** (`balanced`, paired 95% CI `[-1.49%, +4.21%]`, status `pass`, `39` hot ops skipped)
+  - `sha256_merkle_batch.c` (`23.972ms` base, `N=30` paired): `+117.60%` (`full`) → **`+0.52%`** (`balanced`, paired 95% CI `[-3.45%, +0.74%]`, status `pass`, `50` hot ops skipped)
+  - `spn_stream_cipher.c` (`14.404ms` base, `N=30` paired): `+18.24%` (`full`) → **`-0.10%`** (`balanced`, paired 95% CI `[-0.89%, +0.46%]`, status `pass`, `40` hot ops skipped)
+  - `xorshift_cipher.c` (`N=30` + 3 warmup): `+208.14%` (`full`) → **`+1.85%`** (`balanced`, `95% CI [9.462, 10.543]ms`, `13` hot ops skipped)
 - **40-Kernel Stripped-ELF, Constant Blinding & CFG Validation:**
   - Behaviour preservation: `40 / 40` (`100%`)
-  - Stripped ELF (`-s`) machine instructions / bool-arith expansion: `+95.83%` / `+341.21%`
+  - Stripped ELF (`-s`) machine instructions / bool-arith expansion: `+95.87%` / `+341.07%`
   - Stripped object native basic-block expansion / McCabe delta: **`+86.67%`** / `+0.05`
   - CFG Ground-Truth Validation vs `LLVM opt -passes=dot-cfg`: `+129.26%` IR BB expansion, `1.95` BB MAE, **Pearson `r=0.968`** across 80 graphs
   - 40-kernel constant exposure (`25` kernels with hex literals): **`0/50` (`0.0%`)** recovered statically (though symbolically recoverable from live shares in Z3)

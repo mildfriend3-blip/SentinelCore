@@ -386,6 +386,34 @@ class TestControlCenterAPI(unittest.TestCase):
             for bt in bad_tokens:
                 self.assertEqual(self._req("/api/whoami", token=bt)[0], 401)
 
+            # Reject non-finite or unrepresentably large JWT NumericDate values.
+            # Python's json module accepts NaN/Infinity by default, so these must be
+            # explicitly rejected rather than treated as valid far-future timestamps.
+            invalid_numeric_date_claims = [
+                {"exp": float("inf")},
+                {"exp": float("nan")},
+                {"exp": -float("inf")},
+                {"exp": 10**1000},
+                {"exp": now + 60, "nbf": float("inf")},
+                {"exp": now + 60, "nbf": float("nan")},
+                {"exp": now + 60, "nbf": -float("inf")},
+                {"exp": now + 60, "nbf": 10**1000},
+            ]
+            for date_claims in invalid_numeric_date_claims:
+                claims = {
+                    "sub": "u",
+                    "org_id": "tenant-oidc",
+                    "role": "operator",
+                    "iss": "https://idp.sentinelcore.test",
+                    "aud": "sentinelcore-api",
+                    **date_claims,
+                }
+                self.assertEqual(
+                    self._req("/api/whoami", token=_mint_rs256(claims))[0],
+                    401,
+                    msg=f"Accepted invalid JWT NumericDate claims: {date_claims}",
+                )
+
             # Revoke jti -> immediate 401
             self.assertEqual(
                 self._req("/api/users/revoke", method="POST", token=admin_tok, body={"jti": "jwt-id-001"})[0],

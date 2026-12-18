@@ -6,14 +6,14 @@
     "component": {
       "type": "application",
       "name": "SentinelCore",
-      "version": "1.6.0",
+      "version": "2.0.0-rc.1",
       "description": "Cryptographic data-retention and tamper-evident audit platform with experimental LLVM obfuscation research engine"
     },
     "tools": [
       {
         "vendor": "SentinelCore",
         "name": "scripts/generate_sbom.py",
-        "version": "1.6.0"
+        "version": "2.0.0-rc.1"
       }
     ],
     "properties": [
@@ -31,68 +31,136 @@
     {
       "type": "application",
       "name": "sentinelcore/halflife-engine",
-      "version": "1.6.0",
+      "version": "2.0.0-rc.1",
       "description": "HalfLifeFS Cryptographic Retention & Audit Engine",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "d63c19c996ff0b69de50aaeb64312243f05cbeeae18c16ca2317c861307483cf"
+          "content": "4de10dcf92106918fdc2da7c59ba29768655571ff62eb3a710152f444eff2813"
         }
       ]
     },
     {
       "type": "library",
       "name": "sentinelcore/mirage-engine",
-      "version": "1.6.0",
+      "version": "2.0.0-rc.1",
       "description": "MirageCC LLVM Transformation & Formal Z3 Validation",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "1ff55e1a89ae231e6e27f710b2106d178dabc5d2dbb25e30e4c6153dd893243b"
+          "content": "2ad3d7ef5e5430653eb6dfe73bb4682e94fa0a7cf4b2501224aa396c3416b8b7"
         }
       ]
     },
     {
       "type": "application",
       "name": "sentinelcore/backend",
-      "version": "1.6.0",
+      "version": "2.0.0-rc.1",
       "description": "SentinelCore Control Center REST API & Auth",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "050c9d4403ab1aa57a199c1b7599b5f44fe33b37b8cc0ad3e6ab3357540c29f9"
+          "content": "957d183ddfb0ccfc98628f478595dfcf78a39acedd5322d1ce67966b31066406"
         }
       ]
     },
     {
       "type": "application",
       "name": "sentinelcore/dashboard",
-      "version": "1.6.0",
+      "version": "2.0.0-rc.1",
       "description": "SentinelCore Control Center Dashboard UI",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "afcb4a5220eb82acf2abf77a0b23f3a5404772acb4c92f3c8dbc76abd1e5eac6"
+          "content": "64510ce13a487dfe44c95f93d89aebd43f772ce23f2f0f072c6026a6fd852e1a"
         }
       ]
     },
     {
       "type": "application",
       "name": "sentinelcore/benchmarks",
-      "version": "1.6.0",
+      "version": "2.0.0-rc.1",
       "description": "SentinelCore Reproducible Benchmark & Regression Harness",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "d3db188d75c917f088bf511923ef0a74834c55c487ea42d4f4fdd9c2a90c9f27"
+          "content": "45722db78ae0aab87a17f434a10918061c057d418c657217aac76e2dbf7f4021"
         }
       ]
+    },
+    {
+      "type": "library",
+      "name": "certifi",
+      "version": "2026.11.20",
+      "purl": "pkg:pypi/certifi@2026.11.20"
+    },
+    {
+      "type": "library",
+      "name": "cffi",
+      "version": "2.1.1",
+      "purl": "pkg:pypi/cffi@2.1.1"
+    },
+    {
+      "type": "library",
+      "name": "charset-normalizer",
+      "version": "3.5.3",
+      "purl": "pkg:pypi/charset-normalizer@3.5.3"
     },
     {
       "type": "library",
       "name": "cryptography",
       "version": "51.0.1",
       "purl": "pkg:pypi/cryptography@51.0.1"
+    },
+    {
+      "type": "library",
+      "name": "idna",
+      "version": "3.21",
+      "purl": "pkg:pypi/idna@3.21"
+    },
+    {
+      "type": "library",
+      "name": "numpy",
+      "version": "2.5.5",
+      "purl": "pkg:pypi/numpy@2.5.5"
+    },
+    {
+      "type": "library",
+      "name": "pip",
+      "version": "26.3.1",
+      "purl": "pkg:pypi/pip@26.3.1"
+    },
+    {
+      "type": "library",
+      "name": "pycparser",
+      "version": "3.12",
+      "purl": "pkg:pypi/pycparser@3.12"
+    },
+    {
+      "type": "library",
+      "name": "requests",
+      "version": "2.34.2",
+      "purl": "pkg:pypi/requests@2.34.2"
+    },
+    {
+      "type": "library",
+      "name": "urllib3",
+      "version": "2.8.0",
+      "purl": "pkg:pypi/urllib3@2.8.0"
+    },
+    {
+      "type": "library",
+      "name": "fastapi",
+      "scope": "required",
+      "version": ">=0.115.0",
+      "purl": "pkg:pypi/fastapi"
+    },
+    {
+      "type": "library",
+      "name": "uvicorn",
+      "scope": "required",
+      "version": ">=0.30.0",
+      "purl": "pkg:pypi/uvicorn"
     }
   ]
 }

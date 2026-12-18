@@ -60,6 +60,10 @@ def scan_python_sast(root: Path) -> list[str]:
             rel = str(py.relative_to(root))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Call):
+                    # Require explicit TLS client contexts with a pinned minimum version.
+                    if isinstance(node.func, ast.Attribute) and node.func.attr == "create_default_context":
+                        if isinstance(node.func.value, ast.Name) and node.func.value.id == "ssl":
+                            issues.append(f"{rel}:{node.lineno}: ssl.create_default_context() may permit legacy TLS; use an explicit TLS client context")
                     # Check subprocess.*(..., shell=True)
                     for kw in node.keywords:
                         if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
@@ -161,6 +165,14 @@ def evaluate_release_gate(
 if __name__ == "__main__":
     require_sbom = "--no-sbom" not in sys.argv
     res = run_security_scan(ROOT, require_sbom=require_sbom)
-    print(json.dumps(res, indent=2))
+    cli_summary = {
+        "security_scan_passed": bool(res["security_scan_passed"]),
+        "workflow_pinning_issues": list(res["workflow_pinning_issues"]),
+        "sast_issues": list(res["sast_issues"]),
+        "credential_pattern_count": len(res["secret_issues"]),
+        "sbom_issues": list(res["sbom_issues"]),
+        "issue_count": len(res["issues"]),
+    }
+    print(json.dumps(cli_summary, indent=2))
     if not res["security_scan_passed"]:
         sys.exit(1)

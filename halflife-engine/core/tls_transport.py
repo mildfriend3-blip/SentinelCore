@@ -24,23 +24,43 @@ def validate_endpoint_url(
     allow_loopback_http: bool = True,
     env_override: str = "SENTINELCORE_ALLOW_INSECURE_HTTP",
 ) -> str:
-    """Enforce HTTPS for remote endpoints; permit plain HTTP only on loopback unless require_tls=True."""
+    """Enforce HTTPS for remote endpoints; permit plain HTTP only on loopback unless require_tls=True or production mode."""
     parsed = urlparse(url.strip())
     scheme = parsed.scheme.lower()
     if scheme not in ("https", "http") or not parsed.netloc or not parsed.hostname:
         raise ValueError(f"Invalid endpoint URL '{url}': expected https:// or http:// URL with host")
 
-    if scheme == "http" and os.environ.get(env_override) != "1":
-        if not is_loopback_host(parsed.hostname):
+    is_prod = os.environ.get("SENTINELCORE_PRODUCTION") == "1"
+    if scheme == "http":
+        if is_prod:
             raise ValueError(
-                f"Refusing insecure http:// transport for non-loopback endpoint '{url}'. "
-                f"Configure https:// (recommended) or set {env_override}=1 for local development."
+                f"TLS required in production mode for endpoint '{url}' (plain http:// cannot be overridden)."
             )
+        # A development override may relax the non-loopback policy, but it must never
+        # override a caller's explicit require_tls=True / allow_loopback_http=False.
         if not allow_loopback_http:
             raise ValueError(
                 f"TLS required for endpoint '{url}' (require_tls=True rejected plain http://)."
             )
+        if not is_loopback_host(parsed.hostname) and os.environ.get(env_override) != "1":
+            raise ValueError(
+                f"Refusing insecure http:// transport for non-loopback endpoint '{url}'. "
+                f"Configure https:// (recommended) or set {env_override}=1 for local development."
+            )
     return url.strip().rstrip("/")
+
+
+def validate_ssl_context(ctx: ssl.SSLContext | None) -> ssl.SSLContext | None:
+    """Reject insecure caller-supplied SSLContext configurations (disabled cert/hostname checks or weak TLS)."""
+    if ctx is None:
+        return None
+    if ctx.verify_mode != ssl.CERT_REQUIRED:
+        raise ValueError("Insecure SSLContext rejected: verify_mode must be CERT_REQUIRED")
+    if not ctx.check_hostname:
+        raise ValueError("Insecure SSLContext rejected: check_hostname must be True")
+    if ctx.minimum_version != ssl.TLSVersion.MINIMUM_SUPPORTED and ctx.minimum_version < ssl.TLSVersion.TLSv1_2:
+        raise ValueError("Insecure SSLContext rejected: minimum_version must be >= TLSv1.2")
+    return ctx
 
 
 def build_client_ssl_context(
@@ -49,7 +69,11 @@ def build_client_ssl_context(
     client_key: str | Path | None = None,
 ) -> ssl.SSLContext:
     """Create a strict TLS >=1.2 client SSLContext with CA verification and optional mTLS client cert."""
-    ctx = ssl.create_default_context(cafile=str(ca_file) if ca_file else None)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    if ca_file:
+        ctx.load_verify_locations(cafile=str(ca_file))
+    else:
+        ctx.load_default_certs(ssl.Purpose.SERVER_AUTH)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.check_hostname = True
     ctx.verify_mode = ssl.CERT_REQUIRED

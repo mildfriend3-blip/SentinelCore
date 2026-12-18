@@ -16,11 +16,7 @@ from typing import Any
 
 from cryptography.exceptions import InvalidTag
 
-from core.tls_transport import (
-    build_client_ssl_context,
-    build_server_ssl_context,
-    validate_endpoint_url,
-)
+from core.tls_transport import build_client_ssl_context, build_server_ssl_context, validate_endpoint_url, validate_ssl_context
 from encryption.crypto import KEY_SIZE_BYTES, decrypt_bytes, encrypt_bytes, generate_key
 from encryption.key_provider import KeyProvider, KeyProviderInfo, _parse_key_material
 
@@ -210,7 +206,7 @@ class _BaseRemoteKmsProvider(KeyProvider):
     ) -> None:
         self.kms_url = validate_endpoint_url(kms_url, allow_loopback_http=not require_tls)
         self._timeout = timeout
-        self._ssl_context = ssl_context or (
+        self._ssl_context = validate_ssl_context(ssl_context) or (
             build_client_ssl_context(ca_file=ca_file, client_cert=client_cert, client_key=client_key)
             if self.kms_url.startswith("https://")
             else None

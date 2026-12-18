@@ -1,9 +1,14 @@
-# SentinelCore v1.2 Installation, Security Checklist & Reproduction Guide
+# SentinelCore v2.0.0-rc.1 Installation, Clean Environment & Reproduction Guide
 
-## Prerequisites
-- Python 3.10+ with `cryptography` (`pip install -r backend/requirements.txt`)
-- `clang` + LLVM development headers (`llvm-dev` on Debian/Ubuntu, `llvm` + `clang` on Termux)
-- `make`
+## Prerequisites & Supported Platform Matrix
+
+| Platform / OS | Architecture | Toolchain | Status |
+| --- | --- | --- | --- |
+| Ubuntu Linux (`24.04` CI) | `x86_64` | `clang/llvm 21.1.8` (`llvm-dev`), `Python 3.12+`, `cryptography`, `z3-solver`, `radare2`, `vault 1.18.3` | Tested & Attested in CI |
+| Android (Termux) | `aarch64` | `clang/llvm 21.1.8`, `Python 3.14`, `cryptography` | Tested Locally |
+| Linux (`clang 18–21`) | `x86_64` / `aarch64` | `clang++`, `llvm-dev`, `make`, `Python >= 3.12` | Supported Reproduction Target |
+
+- `pip install cryptography` (plus optional `z3-solver boto3 moto[server]` for formal Z3 IR translation & mock AWS tests).
 
 ## 1. Build MirageCC LLVM Pass
 ```bash
@@ -20,7 +25,7 @@ python3 scripts/init_keys.py
 set -a && source ~/.config/sentinelcore/sentinelcore.env && set +a
 ```
 
-Optional hardening flags:
+See [docs/configuration.md](configuration.md) for the complete reference of every environment variable and its security implications, and [docs/api-reference.md](api-reference.md) for API usage examples. Optional hardening flags:
 - `SENTINELCORE_CHECKPOINT_URL` & `SENTINELCORE_CHECKPOINT_TOKEN`: Push audit checkpoints to an independent remote append-only HTTP service with `Idempotency-Key` headers and separate credentials.
 - `SENTINELCORE_STRICT_CHECKPOINTS=1`: Compensate/roll back SQLite audit commits if remote checkpoint delivery fails.
 - `SENTINELCORE_ALLOW_UNSYNCED_DIR=1`: Opt-in override only for filesystems returning `EINVAL`/`ENOTSUP` on `O_DIRECTORY` `fsync`; by default directory sync failures raise `DirectorySyncError`.

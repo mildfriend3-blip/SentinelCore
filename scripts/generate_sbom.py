@@ -1,4 +1,4 @@
-"""Generate a CycloneDX 1.5 SBOM with source-component SHA-256 digests and runtime packages."""
+"""Generate a CycloneDX 1.5 SBOM with source hashes and installed Python distributions."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import hashlib
 import importlib.metadata
 import json
 import platform
+import re
+from urllib.parse import quote
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +38,7 @@ def _dir_sha256(target: Path) -> str:
     return h.hexdigest()
 
 
-def build_sbom(version: str = "1.6.0") -> dict[str, Any]:
+def build_sbom(version: str = "2.0.0-rc.1") -> dict[str, Any]:
     components: list[dict[str, Any]] = []
     for rel, ctype, desc in TRACKED_COMPONENT_DIRS:
         p = ROOT / rel
@@ -52,19 +54,58 @@ def build_sbom(version: str = "1.6.0") -> dict[str, Any]:
             }
         )
 
-    for pkg in ("cryptography", "z3-solver", "boto3", "moto", "pip-audit"):
-        try:
-            ver = importlib.metadata.version(pkg)
-            components.append(
-                {
-                    "type": "library",
-                    "name": pkg,
-                    "version": ver,
-                    "purl": f"pkg:pypi/{pkg}@{ver}",
-                }
-            )
-        except importlib.metadata.PackageNotFoundError:
-            pass
+    # Inventory every installed distribution, including transitive dependencies. CI installs
+    # backend/requirements.txt plus the test/build dependencies before generating this SBOM.
+    distributions = sorted(
+        importlib.metadata.distributions(),
+        key=lambda dist: (
+            (dist.metadata.get("Name") or "").lower(),
+            dist.version,
+        ),
+    )
+    seen_packages: set[tuple[str, str]] = set()
+    installed_names: set[str] = set()
+    for dist in distributions:
+        raw_name = dist.metadata.get("Name")
+        package_version = dist.version
+        if not raw_name or not package_version:
+            continue
+        normalized_name = re.sub(r"[-_.]+", "-", raw_name).lower()
+        identity = (normalized_name, package_version)
+        if identity in seen_packages:
+            continue
+        seen_packages.add(identity)
+        installed_names.add(normalized_name)
+        components.append(
+            {
+                "type": "library",
+                "name": normalized_name,
+                "version": package_version,
+                "purl": f"pkg:pypi/{quote(normalized_name, safe='-._~')}@{quote(package_version, safe='-._~+')}",
+            }
+        )
+
+    req_file = ROOT / "backend" / "requirements.txt"
+    if req_file.exists():
+        for raw_line in req_file.read_text(encoding="utf-8").splitlines():
+            line = raw_line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            m = re.match(r"^([A-Za-z0-9_.-]+)(.*)$", line)
+            if not m:
+                continue
+            pkg_norm = re.sub(r"[-_.]+", "-", m.group(1)).lower()
+            if pkg_norm not in installed_names:
+                decl_ver = m.group(2).strip() or "declared"
+                components.append(
+                    {
+                        "type": "library",
+                        "name": pkg_norm,
+                        "scope": "required",
+                        "version": decl_ver,
+                        "purl": f"pkg:pypi/{quote(pkg_norm, safe='-._~')}",
+                    }
+                )
 
     return {
         "bomFormat": "CycloneDX",

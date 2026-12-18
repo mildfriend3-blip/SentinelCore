@@ -1,4 +1,4 @@
-# SentinelCore v1.6.0 — Independent Verification Package
+# SentinelCore v2.0.0-rc.1 — Independent Verification Package
 
 This document is the single entry point for an external engineer or security reviewer evaluating **SentinelCore** independently, separating **automated, reproducible CI/local evidence** from **external prerequisites still required before production sign-off**.
 

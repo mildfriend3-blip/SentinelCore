@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Independent external verifier for SentinelCore v1.6.0 releases & CI provenance attestations.
+# Independent external verifier for SentinelCore v2.0.0-rc.1 releases & CI provenance attestations.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -16,10 +16,10 @@ if command -v gh >/dev/null 2>&1; then
   echo "[verify 3/3] Downloading latest CI artifact bundle & verifying GitHub OIDC Sigstore attestation..."
   TMP_DIR="$(mktemp -d)"
   trap 'rm -rf "$TMP_DIR"' EXIT
-  if gh run download --repo mildfriend3-blip/SentinelCore --name sentinelcore-signed-benchmarks -D "$TMP_DIR"; then
+  if gh run download --repo mildfriend3-blip/SentinelCore --branch release/v2.0.0-hardening --name sentinelcore-signed-benchmarks -D "$TMP_DIR"; then
     gh attestation verify "$TMP_DIR/benchmarks/latest_results.json" --repo mildfriend3-blip/SentinelCore
     gh attestation verify "$TMP_DIR/docs/benchmark-report.md" --repo mildfriend3-blip/SentinelCore
-    if gh run download --repo mildfriend3-blip/SentinelCore --name sentinelcore-sbom -D "$TMP_DIR"; then
+    if gh run download --repo mildfriend3-blip/SentinelCore --branch release/v2.0.0-hardening --name sentinelcore-sbom -D "$TMP_DIR"; then
       gh attestation verify "$TMP_DIR/sbom.cdx.json" --repo mildfriend3-blip/SentinelCore
     fi
     echo "GitHub OIDC Sigstore provenance verified cleanly."

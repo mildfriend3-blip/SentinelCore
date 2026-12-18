@@ -1,4 +1,4 @@
-# SentinelCore v1.6.0 Production Deployment & Recovery Guide
+# SentinelCore v2.0.0-rc.1 Production Deployment & Recovery Guide
 
 This guide documents production configuration for **HalfLifeFS**, **Control Center Auth**, and **MirageCC**. Always verify TLS termination, key custody boundaries, and backup/recovery procedures before deploying outside local development.
 
@@ -12,14 +12,14 @@ This guide documents production configuration for **HalfLifeFS**, **Control Cent
    vault secrets enable transit
    vault write -f transit/keys/halflifefs-kek type=aes256-gcm96 derived=true
    ```
-2. Configure environment variables (HTTPS TLS + CA pinning required on non-loopback endpoints):
+3. Configure environment variables (HTTPS TLS + CA pinning required on non-loopback endpoints):
    ```bash
    export SENTINELCORE_VAULT_ADDR="https://vault.internal.example:8200"
    export SENTINELCORE_VAULT_KEY="halflifefs-kek"
    export SENTINELCORE_KMS_CA="/etc/sentinelcore/certs/vault-ca.pem"
    export SENTINELCORE_VAULT_TOKEN="<short-lived-vault-token>"
    ```
-3. **Zero-Downtime KEK Rotation:** Call `HalfLifeEngine.rotate_kek()` periodically (backed by `/v1/transit/keys/halflifefs-kek/rotate` and `/v1/transit/rewrap/...`). All active records re-wrap their DEKs cleanly without re-encrypting payload blobs; destroyed records remain erased.
+4. **Zero-Downtime KEK Rotation:** Call `HalfLifeEngine.rotate_kek()` periodically (backed by `/v1/transit/keys/halflifefs-kek/rotate` and `/v1/transit/rewrap/...`). All active records re-wrap their DEKs cleanly without re-encrypting payload blobs; destroyed records remain erased.
 
 ---
 

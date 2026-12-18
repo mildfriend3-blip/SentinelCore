@@ -36,6 +36,11 @@ class TestSupplyChainSecurityGate(unittest.TestCase):
             sec_errs = scan_secrets(root)
             self.assertTrue(any("aws-access-key" in e for e in sec_errs), msg=sec_errs)
 
+            tls_src = src_dir / "tls.py"
+            tls_src.write_text("import ssl\nctx = ssl.create_default_context()\n", encoding="utf-8")
+            sast_errs = __import__("security_scan").scan_python_sast(root)
+            self.assertTrue(any("legacy TLS" in e for e in sast_errs), msg=sast_errs)
+
             report = run_security_scan(root, require_sbom=True)
             self.assertFalse(report["security_scan_passed"])
             gate = evaluate_release_gate(
@@ -69,7 +74,15 @@ class TestSupplyChainSecurityGate(unittest.TestCase):
 
         sbom = build_sbom()
         self.assertEqual(sbom["bomFormat"], "CycloneDX")
+        self.assertEqual(sbom["metadata"]["component"]["version"], "2.0.0-rc.1")
+        self.assertEqual(sbom["metadata"]["tools"][0]["version"], "2.0.0-rc.1")
+        source_components = [c for c in sbom["components"] if c["name"].startswith("sentinelcore/")]
+        self.assertTrue(source_components)
+        self.assertTrue(all(c["version"] == "2.0.0-rc.1" for c in source_components))
         self.assertGreaterEqual(len(sbom["components"]), 5)
+        sbom_names = {component["name"] for component in sbom["components"]}
+        self.assertIn("fastapi", sbom_names)
+        self.assertIn("uvicorn", sbom_names)
 
 
 if __name__ == "__main__":

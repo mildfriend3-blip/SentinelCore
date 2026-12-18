@@ -1159,6 +1159,78 @@ done:
             self.assertNotIn("store volatile", m_hot.group(0), "Hot GlobalAlias target in loop was not skipped")
             self.assertIn("store volatile", m_cold.group(0), "Cold uncalled GlobalAlias target lost protection")
 
+    def test_exception_invoke_landingpad_and_signed_unsigned_overflow(self) -> None:
+        cpp_src = r"""
+#include <cstdint>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+__attribute__((noinline)) static uint32_t overflow_kernel(int32_t a, uint32_t b) {
+    uint32_t ua = static_cast<uint32_t>(a);
+    uint32_t x = (ua + 0x7FFFFF11U) ^ (b - 0x12345679U);
+    if (a == std::numeric_limits<int32_t>::min()) {
+        throw std::runtime_error("min_edge");
+    }
+    return x + (ua - b);
+}
+
+int main() {
+    uint32_t acc = 0;
+    const int32_t inputs[] = {0, 1, -1, std::numeric_limits<int32_t>::max(), std::numeric_limits<int32_t>::min()};
+    for (int32_t v : inputs) {
+        try {
+            acc ^= overflow_kernel(v, 0xCAFEBABEU);
+        } catch (const std::runtime_error &) {
+            acc += 0x10203040U;
+        }
+    }
+    std::cout << "exc=" << acc << "\n";
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            cpp_file = td_path / "exc_ovf.cpp"
+            cpp_file.write_text(cpp_src, encoding="utf-8")
+            base_bin = td_path / "exc_base"
+            subprocess.run(["clang++", "-O2", str(cpp_file), "-o", str(base_bin)], check=True)
+            base_out = subprocess.run([str(base_bin)], capture_output=True, text=True, check=True).stdout.strip()
+            self.assertTrue(base_out.startswith("exc="))
+            for prof in ("balanced", "full"):
+                env = dict(os.environ, MIRAGE_PROFILE=prof, MIRAGE_SEED="24681357")
+                mir_bin = td_path / f"exc_{prof}"
+                mir_ll = td_path / f"exc_{prof}.ll"
+                subprocess.run(
+                    [
+                        "clang++",
+                        "-O2",
+                        f"-fpass-plugin={MIRAGE_DIR / 'libMirageCC.so'}",
+                        str(cpp_file),
+                        "-o",
+                        str(mir_bin),
+                    ],
+                    env=env,
+                    check=True,
+                )
+                subprocess.run(
+                    [
+                        "clang++",
+                        "-O2",
+                        "-S",
+                        "-emit-llvm",
+                        f"-fpass-plugin={MIRAGE_DIR / 'libMirageCC.so'}",
+                        str(cpp_file),
+                        "-o",
+                        str(mir_ll),
+                    ],
+                    env=env,
+                    check=True,
+                )
+                subprocess.run(["opt", "-passes=verify", str(mir_ll), "-disable-output"], check=True)
+                mir_out = subprocess.run([str(mir_bin)], capture_output=True, text=True, check=True).stdout.strip()
+                self.assertEqual(mir_out, base_out, msg=f"C++ invoke/overflow mismatch under {prof}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

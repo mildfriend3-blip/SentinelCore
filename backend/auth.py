@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import math
 import os
 import secrets
 import socket
@@ -554,11 +555,25 @@ class OidcJwtVerifier:
 
         now = time.time()
         exp = claims.get("exp")
-        if isinstance(exp, bool) or not isinstance(exp, (int, float)) or now >= float(exp):
+        if isinstance(exp, bool) or not isinstance(exp, (int, float)):
+            return None
+        try:
+            exp_value = float(exp)
+        except (OverflowError, TypeError, ValueError):
+            return None
+        # Python's JSON parser accepts NaN/Infinity extensions; JWT NumericDate values
+        # must be finite so they cannot accidentally create non-expiring credentials.
+        if not math.isfinite(exp_value) or now >= exp_value:
             return None
         nbf = claims.get("nbf")
         if nbf is not None:
-            if isinstance(nbf, bool) or not isinstance(nbf, (int, float)) or now < float(nbf):
+            if isinstance(nbf, bool) or not isinstance(nbf, (int, float)):
+                return None
+            try:
+                nbf_value = float(nbf)
+            except (OverflowError, TypeError, ValueError):
+                return None
+            if not math.isfinite(nbf_value) or now < nbf_value:
                 return None
         if claims.get("iss") != self.issuer:
             return None

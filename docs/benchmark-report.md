@@ -1,4 +1,4 @@
-# SentinelCore v1.6.0 Reproducible Benchmark Report
+# SentinelCore v2.0.0-rc.1 Reproducible Benchmark Report
 
 Generated automatically by `python3 benchmarks/run_suite.py` with Ed25519 integrity manifest [benchmarks/latest_results.manifest.json](../benchmarks/latest_results.manifest.json) (and Sigstore OIDC CI attestation on GitHub Actions pushes via `actions/attest-build-provenance`).
 Verify local manifest integrity anytime with `./scripts/verify_release.sh` or `python3 benchmarks/verify_artifact.py`.

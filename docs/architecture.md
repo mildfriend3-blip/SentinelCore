@@ -7,7 +7,7 @@ SentinelCore pairs a cryptographic data-retention and tamper-evident audit platf
 ```mermaid
 flowchart TB
     Client["Admin / Tenant Client / Browser"] -->|"HTTPS (Caddy TLS Proxy)"| Auth["Control Center Auth & RBAC (backend/server.py)"]
-    Auth -->|"Rate Limiter / SSRF JWKS Guard / Redaction"| Ops["OperationTracker (/api/health, /api/dependencies, /api/operations)"]
+    Auth -->|"IP-Pinned JWKS / Rate Limiter / Redaction"| Ops["OperationTracker (embedded in /api/dependencies) & /api/health"]
     Auth -->|"Authenticated Tenant Calls (org_id)"| HL["HalfLifeFS Engine (halflife-engine/)"]
     Auth -->|"Benchmark & Analysis API"| MC["MirageCC Engine (mirage-engine/)"]
     HL -->|"AES-256-GCM DEK Wrap / Rewrap"| KMS["HashiCorp Vault Transit / HTTPS KMS"]
@@ -44,5 +44,5 @@ flowchart TD
   - Executes resumable `rotate_kek()` across `VaultTransitKeyProvider`, `HttpKmsKeyProvider`, and `S3ObjectLockCheckpointSink`, plus `scripts/backup_restore_drill.py` (`rpo_lost_committed_events == 0`, `rto_elapsed_ms <= 10000 ms`, corrupted backup rejection, pre-erasure snapshot scope test).
 - **MirageCC (`mirage-engine/`)** — See [docs/formal-verification.md](formal-verification.md) and [docs/benchmark-methodology.md](benchmark-methodology.md).
   - `libMirageCC.so` supports `GlobalAlias` + `stripPointerCasts()` resolution (`resolveDirectCallee`), `switch` CFG preservation, `LoopInfo`/callgraph heat analysis (`MIRAGE_PROFILE=balanced|full`), `isIndirectTargetCompatible`, fail-closed Alive2-style Z3 translation proofs (`fadd`/`ptr`/`gep`/`atomicrmw` -> `unsupported_ir`), and `-fsanitize=undefined` + `minimize_failing_case()` ddmin fuzzing.
-- **Control Center & Supply Chain (`backend/`, `dashboard/`, `.github/`)** — See [docs/operations-runbook.md](operations-runbook.md), [SECURITY.md](../SECURITY.md), and [docs/limitations.md](limitations.md).
-  - Enforces JWKS SSRF/redirect/size caps (`_resolve_jwks_target`, IP-pinned `_fetch_jwks_document`, `MAX_JWKS_BYTES`), `SlidingWindowRateLimiter` (`429 RATE_LIMITED`), `redact_sensitive_text()`, `.is_relative_to()` path traversal blocking, `/api/dependencies` & `/api/operations`, SHA-pinned CI workflows with CodeQL + `pip-audit` + CycloneDX SBOM (`sbom.cdx.json`) + OIDC Sigstore provenance attestations.
+- **Control Center & Supply Chain (`backend/`, `dashboard/`, `.github/`)** — See [docs/api-reference.md](api-reference.md), [docs/configuration.md](configuration.md), [docs/operations-runbook.md](operations-runbook.md), [SECURITY.md](../SECURITY.md), and [docs/limitations.md](limitations.md).
+  - Enforces JWKS SSRF/redirect/size caps (`_resolve_jwks_target`, IP-pinned `_fetch_jwks_document`, `MAX_JWKS_BYTES`, IPv4-mapped IPv6/CGNAT block, 300s cache TTL), bounded `SlidingWindowRateLimiter` (`429 RATE_LIMITED`), strict security headers (`X-Frame-Options`, `Referrer-Policy`, `Cache-Control: no-store`, `CSP`), non-object JSON validation, `redact_sensitive_text()`, `.is_relative_to()` path traversal blocking, tenant-scoped `OperationTracker` inside `/api/dependencies`, SHA-pinned CI workflows with CodeQL + `pip-audit` + CycloneDX SBOM (`sbom.cdx.json`) + OIDC Sigstore provenance attestations.

@@ -24,13 +24,18 @@ def validate_endpoint_url(
     allow_loopback_http: bool = True,
     env_override: str = "SENTINELCORE_ALLOW_INSECURE_HTTP",
 ) -> str:
-    """Enforce HTTPS for remote endpoints; permit plain HTTP only on loopback unless require_tls=True."""
+    """Enforce HTTPS for remote endpoints; permit plain HTTP only on loopback unless require_tls=True or production mode."""
     parsed = urlparse(url.strip())
     scheme = parsed.scheme.lower()
     if scheme not in ("https", "http") or not parsed.netloc or not parsed.hostname:
         raise ValueError(f"Invalid endpoint URL '{url}': expected https:// or http:// URL with host")
 
+    is_prod = os.environ.get("SENTINELCORE_PRODUCTION") == "1"
     if scheme == "http":
+        if is_prod:
+            raise ValueError(
+                f"TLS required in production mode for endpoint '{url}' (plain http:// cannot be overridden)."
+            )
         # A development override may relax the non-loopback policy, but it must never
         # override a caller's explicit require_tls=True / allow_loopback_http=False.
         if not allow_loopback_http:
@@ -43,6 +48,19 @@ def validate_endpoint_url(
                 f"Configure https:// (recommended) or set {env_override}=1 for local development."
             )
     return url.strip().rstrip("/")
+
+
+def validate_ssl_context(ctx: ssl.SSLContext | None) -> ssl.SSLContext | None:
+    """Reject insecure caller-supplied SSLContext configurations (disabled cert/hostname checks or weak TLS)."""
+    if ctx is None:
+        return None
+    if ctx.verify_mode != ssl.CERT_REQUIRED:
+        raise ValueError("Insecure SSLContext rejected: verify_mode must be CERT_REQUIRED")
+    if not ctx.check_hostname:
+        raise ValueError("Insecure SSLContext rejected: check_hostname must be True")
+    if ctx.minimum_version != ssl.TLSVersion.MINIMUM_SUPPORTED and ctx.minimum_version < ssl.TLSVersion.TLSv1_2:
+        raise ValueError("Insecure SSLContext rejected: minimum_version must be >= TLSv1.2")
+    return ctx
 
 
 def build_client_ssl_context(

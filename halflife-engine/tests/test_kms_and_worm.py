@@ -714,6 +714,58 @@ eng.rotate_kek(new_key_provider=k2, actor="crash-child", on_checkpoint=_crash)
                 with self.assertRaises(PermissionError):
                     eng.read_record(rec["record_id"], actor="svc")
                 eng.close()
+
+                # Truncated and malformed SQLite backup files are rejected cleanly
+                from audit.remote_server import IdempotentCheckpointStore
+
+                bad_trunc = root / "trunc.sqlite"
+                bad_trunc.write_bytes(b"SQLite format 3\x00"[:10])
+                with self.assertRaises(Exception):
+                    IdempotentCheckpointStore.restore_from(
+                        bad_trunc,
+                        root / "restore_target.sqlite",
+                        expected_sha256=sha256_hex(bad_trunc.read_bytes()),
+                    )
+                with self.assertRaises(ValueError):
+                    IdempotentCheckpointStore.restore_from(
+                        bad_trunc,
+                        root / "restore_target2.sqlite",
+                        expected_sha256="0" * 64,
+                    )
+
+                # Strict TLS cannot be bypassed via SENTINELCORE_ALLOW_INSECURE_HTTP=1 or CERT_NONE SSLContext
+                import ssl
+                from encryption.kms import HttpKmsKeyProvider, VaultTransitKeyProvider
+                from audit.checkpoints import S3ObjectLockCheckpointSink
+
+                prev_insecure = os.environ.get("SENTINELCORE_ALLOW_INSECURE_HTTP")
+                prev_prod = os.environ.get("SENTINELCORE_PRODUCTION")
+                os.environ["SENTINELCORE_ALLOW_INSECURE_HTTP"] = "1"
+                try:
+                    with self.assertRaises(ValueError):
+                        HttpKmsKeyProvider("http://kms.internal.example:8200", "tok", require_tls=True)
+                    with self.assertRaises(ValueError):
+                        VaultTransitKeyProvider("http://vault.internal.example:8200", "tok", require_tls=True)
+                    with self.assertRaises(ValueError):
+                        S3ObjectLockCheckpointSink("http://s3.internal.example:9000", "b", "ak", "sk", require_tls=True)
+                    os.environ["SENTINELCORE_PRODUCTION"] = "1"
+                    with self.assertRaises(ValueError):
+                        HttpKmsKeyProvider("http://127.0.0.1:8200", "tok", require_tls=False)
+                finally:
+                    if prev_insecure is None:
+                        os.environ.pop("SENTINELCORE_ALLOW_INSECURE_HTTP", None)
+                    else:
+                        os.environ["SENTINELCORE_ALLOW_INSECURE_HTTP"] = prev_insecure
+                    if prev_prod is None:
+                        os.environ.pop("SENTINELCORE_PRODUCTION", None)
+                    else:
+                        os.environ["SENTINELCORE_PRODUCTION"] = prev_prod
+
+                bad_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                bad_ctx.check_hostname = False
+                bad_ctx.verify_mode = ssl.CERT_NONE
+                with self.assertRaises(ValueError):
+                    VaultTransitKeyProvider("https://127.0.0.1:8200", "tok", ssl_context=bad_ctx)
         finally:
             if kms_srv is not None:
                 kms_srv.shutdown()

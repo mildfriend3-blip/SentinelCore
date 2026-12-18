@@ -21,6 +21,7 @@ Cryptographic erasure does **not** erase copies made outside the live database/k
 | Hot backup taken **after** erasure | Restored DB cannot decrypt erased record | `backup_restore_drill.py`, `test_kms_and_worm.py` |
 | Local DB/VM/filesystem snapshot taken **before** erasure + local KEK | Pre-erasure local snapshot **can still decrypt** the record until KEK is revoked/rotated out of HSM/Vault | `backup_restore_drill.py` (`pre_erasure_local_snapshot_still_readable=True`) |
 | Host root / kernel page cache / Python immutable `bytes` | `secure_zero()` wipes mutable `bytearray` buffers; OS page caches and immutable Python objects are reclaimed asynchronously | Documented architectural boundary |
+| **SSD wear levelling & physical media remanence** | SQLite `PRAGMA secure_delete = ON` zeroes logical B-tree pages | **Hardware FTL / SSD wear levelling** remaps physical NAND blocks rather than overwriting in-place; physical block remanence before TRIM/discard or media encryption revocation is outside software DB guarantees |
 | S3 / remote immutable audit logs | Audit events remain immutable (WORM holds metadata proof of erasure, not plaintext) | `test_kms_and_worm.py` |
 
 See [docs/disaster-recovery.md](disaster-recovery.md) for backup integrity and RPO/RTO verification.

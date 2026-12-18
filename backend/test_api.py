@@ -891,6 +891,199 @@ class TestControlCenterAPI(unittest.TestCase):
         finally:
             RATE_LIMITER.configure(max_requests=300, window_seconds=60.0)
 
+    def test_v2_dns_pinning_ipv6_ssrf_jwks_expiry_json_types_headers_and_concurrent_ratelimit(self) -> None:
+        import concurrent.futures
+        import http.server
+        import socket
+        import ssl
+        from unittest import mock
+        from auth import OidcJwtVerifier, SSRFBlockedError, _fetch_jwks_document, _resolve_jwks_target, validate_jwks_url
+        from core.tls_transport import build_client_ssl_context, build_server_ssl_context, generate_ephemeral_loopback_cert
+        from server import AUTH, OPS_TRACKER, RATE_LIMITER
+
+        # 1) IPv4-mapped IPv6, CGNAT, ULA IPv6, credentialed URLs, DNS failures, and dual public+private DNS rebinding
+        for bad_url in (
+            "https://[::ffff:127.0.0.1]/jwks.json",
+            "https://[::ffff:169.254.169.254]/latest/meta-data/",
+            "https://[::ffff:10.0.0.1]/jwks.json",
+            "https://100.64.0.5/jwks.json",
+            "https://[fc00::1]/jwks.json",
+            "https://user:pass@example.com/jwks.json",
+        ):
+            with self.assertRaises(SSRFBlockedError, msg=f"SSRF check failed for {bad_url}"):
+                validate_jwks_url(bad_url, allow_loopback_http=True)
+
+        with mock.patch("auth.socket.getaddrinfo", side_effect=OSError("NXDOMAIN")):
+            with self.assertRaises(SSRFBlockedError):
+                _resolve_jwks_target("https://nxdomain.invalid/jwks.json", allow_loopback_http=False)
+
+        with mock.patch(
+            "auth.socket.getaddrinfo",
+            return_value=[
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443)),
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 443)),
+            ],
+        ):
+            with self.assertRaises(SSRFBlockedError):
+                _resolve_jwks_target("https://dual-dns.example/jwks.json", allow_loopback_http=False)
+
+        with mock.patch(
+            "auth.socket.getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
+        ):
+            _, addrs = _resolve_jwks_target("https://idp.example.org/jwks.json", allow_loopback_http=False)
+            self.assertEqual([str(a) for a in addrs], ["93.184.216.34"])
+
+        # 2) JWKS cache TTL expiry purges removed signing keys + HTTPS pinned SAN check
+        from cryptography.hazmat.primitives.asymmetric import ec, utils
+        from cryptography.hazmat.primitives import hashes
+        k1 = ec.generate_private_key(ec.SECP256R1())
+        k2 = ec.generate_private_key(ec.SECP256R1())
+
+        def _b64(b: bytes) -> str:
+            return base64.urlsafe_b64encode(b).rstrip(b"=").decode("ascii")
+
+        def _ec_jwk(priv: ec.EllipticCurvePrivateKey, kid: str) -> dict[str, Any]:
+            nums = priv.public_key().public_numbers()
+            return {"kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig", "kid": kid,
+                    "x": _b64(nums.x.to_bytes(32, "big")), "y": _b64(nums.y.to_bytes(32, "big"))}
+
+        def _mint_es(priv: ec.EllipticCurvePrivateKey, kid: str, sub: str) -> str:
+            hdr = _b64(json.dumps({"alg": "ES256", "typ": "JWT", "kid": kid}).encode())
+            pay = _b64(json.dumps({"sub": sub, "role": "reader", "org_id": "org-ttl", "iss": "https://ttl.test", "aud": "sc-api", "exp": int(time.time()) + 120}).encode())
+            si = f"{hdr}.{pay}".encode("ascii")
+            r, s = utils.decode_dss_signature(priv.sign(si, ec.ECDSA(hashes.SHA256())))
+            return f"{hdr}.{pay}.{_b64(r.to_bytes(32, 'big') + s.to_bytes(32, 'big'))}"
+
+        jwks_state = {"keys": [_ec_jwk(k1, "k1")]}
+
+        class _DynJwksHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                raw = json.dumps(jwks_state).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                return
+
+        dyn_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _DynJwksHandler)
+        threading.Thread(target=dyn_srv.serve_forever, daemon=True).start()
+        try:
+            v = OidcJwtVerifier(
+                jwks_url=f"http://127.0.0.1:{dyn_srv.server_address[1]}/jwks.json",
+                issuer="https://ttl.test",
+                audience="sc-api",
+                allow_loopback_jwks=True,
+                jwks_cache_ttl_seconds=0.05,
+                jwks_min_refresh_interval_seconds=0.0,
+            )
+            tok_k1 = _mint_es(k1, "k1", "alice")
+            self.assertIsNotNone(v.verify(tok_k1))
+            jwks_state["keys"] = [_ec_jwk(k2, "k2")]
+            time.sleep(0.08)
+            self.assertIsNone(v.verify(tok_k1), "Removed key stayed accepted past cache TTL")
+            self.assertIsNotNone(v.verify(_mint_es(k2, "k2", "alice")))
+
+            with tempfile.TemporaryDirectory() as tls_td:
+                tls_dir = Path(tls_td)
+                cert_p, key_p = generate_ephemeral_loopback_cert(tls_dir, prefix="jwks")
+                tls_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _DynJwksHandler)
+                tls_srv.socket = build_server_ssl_context(cert_p, key_p).wrap_socket(tls_srv.socket, server_side=True)
+                threading.Thread(target=tls_srv.serve_forever, daemon=True).start()
+                try:
+                    tport = tls_srv.server_address[1]
+                    ca_ctx = build_client_ssl_context(ca_file=cert_p)
+                    v_tls_ok = OidcJwtVerifier(
+                        jwks_url=f"https://localhost:{tport}/jwks.json",
+                        issuer="https://ttl.test",
+                        audience="sc-api",
+                        allow_loopback_jwks=True,
+                        jwks_ssl_context=ca_ctx,
+                    )
+                    self.assertIsNotNone(v_tls_ok.verify(_mint_es(k2, "k2", "alice")))
+
+                    # Pinned IP with mismatched TLS SAN hostname fails certificate check cleanly
+                    with mock.patch(
+                        "auth.socket.getaddrinfo",
+                        return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", tport))],
+                    ):
+                        with self.assertRaises(SSRFBlockedError):
+                            _fetch_jwks_document(
+                                f"https://wrong-san.example:{tport}/jwks.json",
+                                allow_loopback_http=True,
+                                ssl_context=build_client_ssl_context(ca_file=cert_p),
+                            )
+                finally:
+                    tls_srv.shutdown()
+                    tls_srv.server_close()
+        finally:
+            dyn_srv.shutdown()
+            dyn_srv.server_close()
+
+        # 3) Non-object JSON body, invalid scalar types, strict security headers, and tenant-scoped OPS_TRACKER
+        admin_tok = "test-admin-token-v02"
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/records",
+            method="POST",
+            data=b'["list-not-object"]',
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {admin_tok}"},
+        )
+        try:
+            urllib.request.urlopen(req, timeout=5)
+            self.fail("Expected HTTP 400 on non-dict JSON body")
+        except urllib.error.HTTPError as exc:
+            self.assertEqual(exc.code, 400)
+            self.assertEqual(exc.headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertEqual(exc.headers.get("X-Frame-Options"), "DENY")
+            self.assertEqual(exc.headers.get("Referrer-Policy"), "no-referrer")
+            self.assertEqual(exc.headers.get("Cache-Control"), "no-store")
+
+        for bad_body in (
+            {"label": "t1", "content": 12345},
+            {"label": "t2", "content_b64": "not*valid*b64!"},
+            {"label": "t3", "content": "ok", "ttl_override": True},
+        ):
+            st_b, _, _ = self._req("/api/records", method="POST", token=admin_tok, body=bad_body)
+            self.assertEqual(st_b, 400, msg=f"Expected 400 for {bad_body}")
+
+        # Tenant isolation on /api/dependencies operations counter
+        _, op_org_b, _ = self._req(
+            "/api/users",
+            method="POST",
+            token=admin_tok,
+            body={"username": "auditor_org_b_iso", "org_id": "org-iso-b", "role": "auditor", "ttl_seconds": 120},
+        )
+        b_tok = op_org_b["user"]["token"]
+        self._req("/api/records", method="POST", token=admin_tok, body={"label": "org-a-only", "org_id": "org-iso-a", "content": "secret"})
+        st_db, dep_b, _ = self._req("/api/dependencies", token=b_tok)
+        self.assertEqual(st_db, 200)
+        for ev in dep_b["operations"]["recent"]:
+            self.assertEqual(ev["org_id"], "org-iso-b")
+
+        # 4) Concurrent rate-limiting cannot be bypassed via spoofed X-Forwarded-For headers
+        RATE_LIMITER.configure(max_requests=4, window_seconds=60.0)
+        try:
+            def _hit(idx: int) -> int:
+                r = urllib.request.Request(
+                    f"http://127.0.0.1:{self.port}/api/health",
+                    headers={"X-Forwarded-For": f"203.0.113.{idx + 1}"},
+                )
+                try:
+                    with urllib.request.urlopen(r, timeout=5) as resp:
+                        return resp.status
+                except urllib.error.HTTPError as e:
+                    return e.code
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+                codes = list(pool.map(_hit, range(10)))
+            self.assertIn(429, codes)
+            self.assertEqual(codes.count(200), 4)
+        finally:
+            RATE_LIMITER.configure(max_requests=300, window_seconds=60.0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

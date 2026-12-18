@@ -177,6 +177,8 @@ def _resolve_jwks_target(
         raise SSRFBlockedError("JWKS hostname resolved to no addresses")
 
     for address in addresses:
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+            raise SSRFBlockedError(f"IPv4-mapped IPv6 address {address} blocked by JWKS SSRF policy")
         # A loopback development hostname must never be redirected to a public
         # address by a modified hosts file or resolver response.
         if explicit_loopback_name and not address.is_loopback:
@@ -209,7 +211,12 @@ def _create_jwks_ssl_context() -> ssl.SSLContext:
     return context
 
 
-def _fetch_jwks_document(url: str, *, allow_loopback_http: bool = True) -> dict[str, Any]:
+def _fetch_jwks_document(
+    url: str,
+    *,
+    allow_loopback_http: bool = True,
+    ssl_context: ssl.SSLContext | None = None,
+) -> dict[str, Any]:
     """Fetch JWKS over a socket pinned to a validated IP, preventing DNS-rebinding TOCTOU."""
     parsed, addresses = _resolve_jwks_target(url, allow_loopback_http=allow_loopback_http)
     host = parsed.hostname or ""
@@ -229,7 +236,11 @@ def _fetch_jwks_document(url: str, *, allow_loopback_http: bool = True) -> dict[
             raw_sock = socket.create_connection((str(address), port), timeout=3.0)
             conn_sock = raw_sock
             if parsed.scheme.lower() == "https":
-                context = _create_jwks_ssl_context()
+                context = ssl_context or _create_jwks_ssl_context()
+                if context.verify_mode != ssl.CERT_REQUIRED or not context.check_hostname:
+                    raise SSRFBlockedError("JWKS TLS context must verify certificates and hostnames")
+                if context.minimum_version != ssl.TLSVersion.MINIMUM_SUPPORTED and context.minimum_version < ssl.TLSVersion.TLSv1_2:
+                    raise SSRFBlockedError("JWKS TLS context must require TLS 1.2 or newer")
                 conn_sock = context.wrap_socket(raw_sock, server_hostname=host)
                 raw_sock = None  # ownership transferred to TLS socket
 
@@ -298,6 +309,9 @@ class OidcJwtVerifier:
         org_map: dict[str, str] | None = None,
         allow_loopback_jwks: bool | None = None,
         accepted_algs: tuple[str, ...] | list[str] | None = None,
+        jwks_cache_ttl_seconds: float = 300.0,
+        jwks_min_refresh_interval_seconds: float = 5.0,
+        jwks_ssl_context: ssl.SSLContext | None = None,
     ) -> None:
         clean_issuer = (issuer or "").strip()
         clean_audience = (audience or "").strip()
@@ -341,9 +355,16 @@ class OidcJwtVerifier:
         self.org_claim = (org_claim or "org_id").strip()
         self.role_map = validated_role_map
         self.org_map = {str(k): str(v) for k, v in org_map.items()} if org_map is not None else None
+        self.jwks_cache_ttl: float = max(0.0, float(jwks_cache_ttl_seconds))
+        self.jwks_min_refresh_interval: float = max(0.0, float(jwks_min_refresh_interval_seconds))
+        self.jwks_ssl_context: ssl.SSLContext | None = jwks_ssl_context
         self._jwks_lock = threading.RLock()
         self._keys: dict[str, dict[str, Any]] = {}
         self._has_explicit_kids = False
+        self._jwks_loaded_at: float = 0.0
+        self._negative_kids: dict[str, float] = {}
+        self._last_miss_refresh_at: float = -1e9
+        self._static_jwks: bool = bool(jwks_json)
         if jwks_json:
             self._load_jwks(json.loads(jwks_json))
 
@@ -429,30 +450,65 @@ class OidcJwtVerifier:
         with self._jwks_lock:
             self._has_explicit_kids = has_explicit
             self._keys = new_keys
+            self._jwks_loaded_at = time.monotonic()
+            for k in new_keys:
+                self._negative_kids.pop(k, None)
 
-    def _resolve_jwk(self, kid: str | None) -> dict[str, Any] | None:
+    def _resolve_jwk(self, kid: Any) -> dict[str, Any] | None:
+        if kid is not None and not isinstance(kid, str):
+            return None
+        clean_kid = kid.strip() if isinstance(kid, str) else ""
+        if kid is not None and not clean_kid:
+            return None
+
+        now = time.monotonic()
         with self._jwks_lock:
-            if kid:
-                clean_kid = str(kid)
-                if clean_kid in self._keys:
-                    return self._keys[clean_kid]
-            elif not self._has_explicit_kids and len(self._keys) == 1:
-                return next(iter(self._keys.values()))
+            cache_valid = bool(self._keys) and (
+                self._static_jwks or (self.jwks_cache_ttl > 0.0 and (now - self._jwks_loaded_at) < self.jwks_cache_ttl)
+            )
+            if cache_valid:
+                if clean_kid:
+                    if clean_kid in self._keys:
+                        return self._keys[clean_kid]
+                    neg_until = self._negative_kids.get(clean_kid)
+                    if neg_until is not None and now < neg_until:
+                        return None
+                elif not self._has_explicit_kids and len(self._keys) == 1:
+                    return next(iter(self._keys.values()))
+                elif self._has_explicit_kids:
+                    return None
+            elif not self._static_jwks and self._keys and (now - self._jwks_loaded_at) >= self.jwks_cache_ttl:
+                self._keys.clear()
+                self._has_explicit_kids = False
 
-        if self.jwks_url:
+            if not self.jwks_url:
+                return None
+            if cache_valid and (now - self._last_miss_refresh_at) < self.jwks_min_refresh_interval:
+                return None
+
             try:
                 document = _fetch_jwks_document(
-                    self.jwks_url, allow_loopback_http=self.allow_loopback_jwks
+                    self.jwks_url,
+                    allow_loopback_http=self.allow_loopback_jwks,
+                    ssl_context=self.jwks_ssl_context,
                 )
                 self._load_jwks(document)
             except Exception:
+                self._last_miss_refresh_at = now
                 return None
-            with self._jwks_lock:
-                if kid:
-                    return self._keys.get(str(kid))
-                if not self._has_explicit_kids and len(self._keys) == 1:
-                    return next(iter(self._keys.values()))
-        return None
+
+            if clean_kid:
+                found = self._keys.get(clean_kid)
+                if found is None:
+                    self._last_miss_refresh_at = now
+                    if len(self._negative_kids) > 1024:
+                        self._negative_kids.clear()
+                    self._negative_kids[clean_kid] = now + max(1.0, self.jwks_min_refresh_interval)
+                return found
+            if not self._has_explicit_kids and len(self._keys) == 1:
+                return next(iter(self._keys.values()))
+            self._last_miss_refresh_at = now
+            return None
 
     def map_claims(self, claims: dict[str, Any]) -> tuple[str, str, str] | None:
         """Map verified IdP claims to (username, org_id, role), failing closed on unmapped claims."""

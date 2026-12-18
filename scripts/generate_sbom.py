@@ -64,6 +64,7 @@ def build_sbom(version: str = "2.0.0-rc.1") -> dict[str, Any]:
         ),
     )
     seen_packages: set[tuple[str, str]] = set()
+    installed_names: set[str] = set()
     for dist in distributions:
         raw_name = dist.metadata.get("Name")
         package_version = dist.version
@@ -74,6 +75,7 @@ def build_sbom(version: str = "2.0.0-rc.1") -> dict[str, Any]:
         if identity in seen_packages:
             continue
         seen_packages.add(identity)
+        installed_names.add(normalized_name)
         components.append(
             {
                 "type": "library",
@@ -82,6 +84,28 @@ def build_sbom(version: str = "2.0.0-rc.1") -> dict[str, Any]:
                 "purl": f"pkg:pypi/{quote(normalized_name, safe='-._~')}@{quote(package_version, safe='-._~+')}",
             }
         )
+
+    req_file = ROOT / "backend" / "requirements.txt"
+    if req_file.exists():
+        for raw_line in req_file.read_text(encoding="utf-8").splitlines():
+            line = raw_line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            m = re.match(r"^([A-Za-z0-9_.-]+)(.*)$", line)
+            if not m:
+                continue
+            pkg_norm = re.sub(r"[-_.]+", "-", m.group(1)).lower()
+            if pkg_norm not in installed_names:
+                decl_ver = m.group(2).strip() or "declared"
+                components.append(
+                    {
+                        "type": "library",
+                        "name": pkg_norm,
+                        "scope": "required",
+                        "version": decl_ver,
+                        "purl": f"pkg:pypi/{quote(pkg_norm, safe='-._~')}",
+                    }
+                )
 
     return {
         "bomFormat": "CycloneDX",

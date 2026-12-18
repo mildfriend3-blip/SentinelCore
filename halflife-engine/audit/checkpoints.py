@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from core.fs_utils import file_lock, fsync_dir
-from core.tls_transport import build_client_ssl_context, validate_endpoint_url
+from core.tls_transport import build_client_ssl_context, validate_endpoint_url, validate_ssl_context
 
 
 class CheckpointConflictError(RuntimeError):
@@ -109,7 +109,7 @@ class RemoteAppendCheckpointSink(CheckpointSink):
         self.location = self.url
         self._auth_token = auth_token
         self._timeout = timeout
-        self._ssl_context = ssl_context or (
+        self._ssl_context = validate_ssl_context(ssl_context) or (
             build_client_ssl_context(ca_file=ca_file, client_cert=client_cert, client_key=client_key)
             if self.url.startswith("https://")
             else None
@@ -268,7 +268,7 @@ class S3ObjectLockCheckpointSink(CheckpointSink):
         self._access_key = access_key
         self._secret_key = secret_key
         self._timeout = timeout
-        self._ssl_context = ssl_context or (
+        self._ssl_context = validate_ssl_context(ssl_context) or (
             build_client_ssl_context(ca_file=ca_file, client_cert=client_cert, client_key=client_key)
             if self.endpoint_url.startswith("https://")
             else None

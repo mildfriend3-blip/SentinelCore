@@ -5,7 +5,7 @@
 HalfLifeFS protects every logical record using two-layer envelope encryption in [`halflife-engine/core/engine.py`](../halflife-engine/core/engine.py):
 
 1. **Per-Record Data Encryption Key (DEK):** Each record generates a fresh 256-bit random AES key wrapped and unwrapped independently of payload data.
-2. **Payload AEAD (`AES-256-GCM`):** Record bytes are encrypted under the per-record DEK with associated authenticated data (AAD) binding `record_id` and `policy_id`. Any bit flip in ciphertext, nonce, `record_id`, or `policy_id` fails authentication (`InvalidTag`).
+2. **Payload AEAD (`AES-256-GCM` & Nonce Discipline):** Record bytes are encrypted under the per-record DEK with fresh 96-bit `os.urandom(12)` nonces and associated authenticated data (AAD) binding `record_id` and `policy_id`. Per-record DEKs bound random-nonce reuse well below NIST SP 800-38D limits (`<= 1` payload encryption per DEK; KEK wrapping rotates via `rotate_kek()`). Any bit flip in ciphertext, nonce, `record_id`, or `policy_id` fails authentication (`InvalidTag`).
 3. **HKDF Domain Separation:** When using a local/dev master secret, the payload KEK and audit-ledger HMAC key are domain-separated via HKDF rather than reusing raw key bytes (`SENTINELCORE_AUDIT_KEY` separated in audit signing).
 
 ## 2. Key Custody Modes (`KeyProvider`)

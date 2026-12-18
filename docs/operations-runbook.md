@@ -20,15 +20,14 @@ Before exposing `backend/server.py` outside loopback development:
    - Note: `validate_jwks_url()` blocks private/link-local SSRF targets, non-HTTPS schemes (outside loopback tests), HTTP redirects (non-200 responses are rejected by `_fetch_jwks_document()`), and `>256KB` JWKS payloads (`MAX_JWKS_BYTES = 262144`).
    - Place `deploy/Caddyfile` (or Envoy/NGINX) in front of `backend/server.py` and set `SENTINELCORE_TLS_TERMINATED=1` when binding non-loopback interfaces.
 
-## 2. Health, Dependency & Operations Endpoints
+## 2. Health, Dependency & Operations Telemetry
 
-- `GET /api/health` — Returns service version (`2.0.0-rc.1`), status, and runtime checks.
-- `GET /api/dependencies` — Reports storage/KMS readiness (`production_mode`, `kek_resident_in_process`, active KEK version, latest rotation status, checkpoint sink state).
-- `GET /api/operations` — Returns recent `OperationTracker` telemetry without leaking bearer tokens, Vault tokens, or PEM keys (`redact_sensitive_text()`).
+- `GET /api/health` — Returns service version (`2.0.0-rc.1`), `release_channel` (`release-candidate`), status, and runtime checks.
+- `GET /api/dependencies` — Reports storage/KMS readiness (`production_mode`, `kek_resident_in_process`, active KEK version, latest rotation status, checkpoint sink state) and tenant-scoped `OperationTracker` counters.
 
 ## 3. Rate Limiting & Token Revocation
 
-- Control Center enforces sliding-window per-client rate limiting (`SlidingWindowRateLimiter`), returning HTTP `429` (`RATE_LIMITED`) with `Retry-After`.
+- Control Center enforces bounded sliding-window per-client rate limiting (`SlidingWindowRateLimiter`, ignoring untrusted `X-Forwarded-For` unless `SENTINELCORE_TLS_TERMINATED=1` and direct peer is in `SENTINELCORE_TRUSTED_PROXIES`), returning HTTP `429` (`RATE_LIMITED`) with `Retry-After`. In multi-instance deployments, enforce distributed rate limits at the ingress proxy/gateway.
 - Emergency credential invalidation: revoke static/issued users or JWT `jti` claims via `POST /api/users/revoke`, or revoke wrapping keys at HashiCorp Vault / external KMS (`/v1/revoke`).
 
 ## 4. Incident Playbook

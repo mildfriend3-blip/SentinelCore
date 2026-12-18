@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import collections
 import json
 import os
@@ -56,11 +57,12 @@ def redact_sensitive_text(text: str) -> str:
 
 
 class SlidingWindowRateLimiter:
-    """Thread-safe per-key sliding-window rate limiter returning Retry-After when exceeded."""
+    """Thread-safe bounded per-key sliding-window rate limiter returning Retry-After when exceeded."""
 
-    def __init__(self, max_requests: int = 300, window_seconds: float = 60.0) -> None:
+    def __init__(self, max_requests: int = 300, window_seconds: float = 60.0, max_keys: int = 4096) -> None:
         self.max_requests = max(1, int(max_requests))
         self.window_seconds = max(1.0, float(window_seconds))
+        self.max_keys = max(16, int(max_keys))
         self._lock = threading.Lock()
         self._buckets: dict[str, collections.deque[float]] = {}
 
@@ -74,6 +76,13 @@ class SlidingWindowRateLimiter:
         now = time.monotonic()
         cutoff = now - self.window_seconds
         with self._lock:
+            if key not in self._buckets and len(self._buckets) >= self.max_keys:
+                stale = [k for k, dq in self._buckets.items() if not dq or dq[-1] <= cutoff]
+                for k in stale:
+                    del self._buckets[k]
+                if len(self._buckets) >= self.max_keys:
+                    oldest_key = min(self._buckets, key=lambda k: self._buckets[k][-1] if self._buckets[k] else 0.0)
+                    del self._buckets[oldest_key]
             q = self._buckets.setdefault(key, collections.deque())
             while q and q[0] <= cutoff:
                 q.popleft()
@@ -85,13 +94,14 @@ class SlidingWindowRateLimiter:
 
 
 class OperationTracker:
-    """In-memory counter & sanitized recent operation log for dashboard/ops telemetry."""
+    """In-memory counter & tenant-scoped, redacted recent operation log for dashboard/ops telemetry."""
 
     def __init__(self, max_entries: int = 40) -> None:
         self._lock = threading.Lock()
         self._max_entries = max_entries
         self.succeeded = 0
         self.failed = 0
+        self._org_counts: dict[str, list[int]] = {}
         self.recent: collections.deque[dict[str, Any]] = collections.deque(maxlen=max_entries)
 
     def record(self, *, op: str, org_id: str, actor: str, status: int, detail: str = "") -> None:
@@ -101,6 +111,8 @@ class OperationTracker:
                 self.succeeded += 1
             else:
                 self.failed += 1
+            counts = self._org_counts.setdefault(org_id, [0, 0])
+            counts[0 if ok else 1] += 1
             self.recent.appendleft(
                 {
                     "ts": round(time.time(), 3),
@@ -116,9 +128,13 @@ class OperationTracker:
     def snapshot(self, *, org_id: str | None = None) -> dict[str, Any]:
         with self._lock:
             items = [e for e in self.recent if org_id is None or e["org_id"] == org_id]
+            if org_id is None:
+                succ, fail = self.succeeded, self.failed
+            else:
+                succ, fail = self._org_counts.get(org_id, [0, 0])
             return {
-                "succeeded": self.succeeded,
-                "failed": self.failed,
+                "succeeded": succ,
+                "failed": fail,
                 "recent": items[:15],
             }
 
@@ -151,7 +167,18 @@ MIME_TYPES = {
 
 def allowed_cors_origins() -> set[str]:
     raw = os.environ.get("SENTINELCORE_CORS_ORIGINS", "http://127.0.0.1:8080,http://localhost:8080")
-    return {o.strip() for o in raw.split(",") if o.strip()}
+    return {o.strip() for o in raw.split(",") if o.strip() and "\r" not in o and "\n" not in o}
+
+
+def _trusted_proxies() -> set[str]:
+    raw = os.environ.get("SENTINELCORE_TRUSTED_PROXIES", "")
+    return {p.strip() for p in raw.split(",") if p.strip()}
+
+
+def _strict_int(val: Any, field: str) -> int:
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValueError(f"Field '{field}' must be an integer")
+    return int(val)
 
 
 class SentinelHandler(BaseHTTPRequestHandler):
@@ -162,22 +189,37 @@ class SentinelHandler(BaseHTTPRequestHandler):
             rendered = redact_sensitive_text(format % args if args else format)
             sys.stderr.write(f"{self.address_string()} - - [{self.log_date_time_string()}] {rendered}\n")
 
-    def _check_rate_limit(self, key: str) -> bool:
-        allowed, retry_after = RATE_LIMITER.allow(key)
+    def _client_rate_limit_key(self) -> str:
+        peer_ip = self.client_address[0] if self.client_address else "unknown"
+        if os.environ.get("SENTINELCORE_TLS_TERMINATED") == "1":
+            trusted = _trusted_proxies()
+            if peer_ip in trusted:
+                xff = self.headers.get("X-Forwarded-For", "")
+                hops = [h.strip() for h in xff.split(",") if h.strip()]
+                for hop in reversed(hops):
+                    if hop not in trusted:
+                        return f"ip:{hop}"
+        return f"ip:{peer_ip}"
+
+    def _check_rate_limit(self, key: str | None = None) -> bool:
+        rl_key = key or self._client_rate_limit_key()
+        allowed, retry_after = RATE_LIMITER.allow(rl_key)
         if not allowed:
             self._send_raw(
                 json.dumps({"error": "Rate limit exceeded", "code": "RATE_LIMITED", "retry_after_seconds": retry_after}, indent=2).encode("utf-8"),
                 "application/json; charset=utf-8",
                 status=429,
-                extra_headers={"Retry-After": str(retry_after)},
+                extra_headers={"Retry-After": str(retry_after), "Cache-Control": "no-store"},
             )
             return False
         return True
 
     def _cors_headers(self) -> None:
         origin = self.headers.get("Origin")
-        if origin and origin in allowed_cors_origins():
-            self.send_header("Access-Control-Allow-Origin", origin)
+        allow_map = {o: o for o in allowed_cors_origins()}
+        safe_origin = allow_map.get(origin) if origin else None
+        if safe_origin:
+            self.send_header("Access-Control-Allow-Origin", safe_origin)
             self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
@@ -193,6 +235,15 @@ class SentinelHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if content_type.startswith("application/json"):
+            self.send_header("Cache-Control", "no-store")
+        elif content_type.startswith("text/html"):
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'",
+            )
         if extra_headers:
             for k, v in extra_headers.items():
                 self.send_header(k, v)
@@ -205,7 +256,11 @@ class SentinelHandler(BaseHTTPRequestHandler):
         self._send_raw(raw, "application/json; charset=utf-8", status=status)
 
     def _read_json_body(self) -> dict[str, Any]:
-        length = int(self.headers.get("Content-Length", "0"))
+        raw_len = self.headers.get("Content-Length", "0")
+        try:
+            length = int(raw_len)
+        except ValueError as exc:
+            raise ValueError("Invalid Content-Length header") from exc
         if length < 0:
             raise ValueError("Invalid Content-Length")
         if length > MAX_BODY_BYTES:
@@ -213,7 +268,14 @@ class SentinelHandler(BaseHTTPRequestHandler):
         if length == 0:
             return {}
         raw = self.rfile.read(length)
-        return json.loads(raw.decode("utf-8"))
+        try:
+            decoded = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError("Request body must be valid UTF-8") from exc
+        parsed = json.loads(decoded)
+        if not isinstance(parsed, dict):
+            raise ValueError("JSON request body must be a JSON object")
+        return parsed
 
     def _authenticate(self) -> Principal | None:
         auth_header = self.headers.get("Authorization", "")
@@ -325,8 +387,7 @@ class SentinelHandler(BaseHTTPRequestHandler):
             self._serve_static(path)
             return
 
-        client_ip = self.client_address[0] if self.client_address else "unknown"
-        if not self._check_rate_limit(f"ip:{client_ip}"):
+        if not self._check_rate_limit():
             return
 
         if path == "/api/health":
@@ -334,6 +395,7 @@ class SentinelHandler(BaseHTTPRequestHandler):
                 {
                     "status": "ok",
                     "version": "2.0.0-rc.1",
+                    "release_channel": "release-candidate",
                     "auth_required": True,
                     "production_mode": AUTH.production_mode,
                     "oidc_configured": AUTH.oidc_verifier is not None,
@@ -406,14 +468,13 @@ class SentinelHandler(BaseHTTPRequestHandler):
             else:
                 self._send_json({"error": "Unknown API endpoint"}, status=404)
         except ValueError as exc:
-            self._send_json({"error": str(exc)}, status=400)
+            self._send_json({"error": redact_sensitive_text(str(exc))}, status=400)
         except Exception:  # noqa: BLE001
             self._send_json({"error": "Internal server error"}, status=500)
 
     def do_POST(self) -> None:  # noqa: N802
         path = urllib.parse.urlparse(self.path).path
-        client_ip = self.client_address[0] if self.client_address else "unknown"
-        if not self._check_rate_limit(f"ip:{client_ip}"):
+        if not self._check_rate_limit():
             return
 
         principal = self._authenticate()
@@ -430,11 +491,13 @@ class SentinelHandler(BaseHTTPRequestHandler):
                     OPS_TRACKER.record(op="POST /api/users", org_id=principal.org_id, actor=actor, status=403)
                     return
                 ttl_tok = body.get("ttl_seconds")
+                if not isinstance(body.get("username", ""), str) or not isinstance(body.get("role", "reader"), str):
+                    raise ValueError("Fields 'username' and 'role' must be strings")
                 created = AUTH.create_user(
-                    username=str(body.get("username", "")),
+                    username=body.get("username", ""),
                     org_id=_validate_safe_id(str(body.get("org_id", "default")), "org_id"),
-                    role=str(body.get("role", "reader")),
-                    ttl_seconds=int(ttl_tok) if ttl_tok is not None else None,
+                    role=body.get("role", "reader"),
+                    ttl_seconds=_strict_int(ttl_tok, "ttl_seconds") if ttl_tok is not None else None,
                 )
                 ENGINE.audit.append(
                     "USER_PROVISIONED",
@@ -470,20 +533,30 @@ class SentinelHandler(BaseHTTPRequestHandler):
                 label = _validate_safe_id(str(body.get("label", "untitled-record")), "label")
                 policy_id = _validate_safe_id(str(body.get("policy_id", "ephemeral-10s")), "policy_id")
                 ttl_override = body.get("ttl_override")
-                req_org = _validate_safe_id(str(body.get("org_id", principal.org_id)), "org_id")
+                if "org_id" in body and not isinstance(body["org_id"], str):
+                    raise ValueError("Field 'org_id' must be a string")
+                req_org = _validate_safe_id(body.get("org_id", principal.org_id), "org_id")
                 if principal.role != "admin" and req_org != principal.org_id:
                     OPS_TRACKER.record(op="POST /api/records", org_id=principal.org_id, actor=actor, status=403)
                     self._send_json({"error": "Cannot create record in another org", "code": "FORBIDDEN"}, status=403)
                     return
                 if "content_b64" in body:
-                    data = base64.b64decode(body["content_b64"])
+                    if not isinstance(body["content_b64"], str):
+                        raise ValueError("Field 'content_b64' must be a base64 string")
+                    try:
+                        data = base64.b64decode(body["content_b64"], validate=True)
+                    except (binascii.Error, ValueError) as exc:
+                        raise ValueError("Invalid base64 payload in content_b64") from exc
                 else:
-                    data = str(body.get("content", "")).encode("utf-8")
+                    content_raw = body.get("content", "")
+                    if not isinstance(content_raw, str):
+                        raise ValueError("Field 'content' must be a string")
+                    data = content_raw.encode("utf-8")
                 rec = ENGINE.create_record(
                     label=label,
                     data=data,
                     policy_id=policy_id,
-                    ttl_override=int(ttl_override) if ttl_override is not None else None,
+                    ttl_override=_strict_int(ttl_override, "ttl_override") if ttl_override is not None else None,
                     actor=actor,
                     org_id=req_org,
                 )
@@ -539,17 +612,22 @@ class SentinelHandler(BaseHTTPRequestHandler):
                 if action == "hold":
                     if not self._require_perm(principal, "records:hold"):
                         return
-                    hold = bool(body.get("hold", True))
-                    updated = ENGINE.set_legal_hold(record_id, hold=hold, actor=actor)
+                    hold_val = body.get("hold", True)
+                    if not isinstance(hold_val, bool):
+                        raise ValueError("Field 'hold' must be a boolean")
+                    updated = ENGINE.set_legal_hold(record_id, hold=hold_val, actor=actor)
                     OPS_TRACKER.record(op="POST /api/records/hold", org_id=rec["org_id"], actor=actor, status=200, detail=record_id)
                     self._send_json({"record": updated})
                     return
                 if action == "destroy":
                     if not self._require_perm(principal, "records:destroy"):
                         return
+                    reason = body.get("reason", "manual_erasure")
+                    if not isinstance(reason, str):
+                        raise ValueError("Field 'reason' must be a string")
                     res = ENGINE.destroy_record_key(
                         record_id,
-                        reason=str(body.get("reason", "manual_erasure")),
+                        reason=reason,
                         actor=actor,
                     )
                     OPS_TRACKER.record(op="POST /api/records/destroy", org_id=rec["org_id"], actor=actor, status=200, detail=record_id)

@@ -7,8 +7,9 @@
 - JWKS DNS resolution now fails closed; every DNS answer is checked and mixed public/private answers are rejected.
 - JWKS retrieval connects directly to a validated IP address to prevent DNS-rebinding time-of-check/time-of-use gaps, while preserving HTTPS SNI and certificate hostname verification.
 - Redirects are not followed, response size is bounded, and malformed/user-info URLs and non-object JSON responses are rejected.
-- JWKS TLS now explicitly requires TLS 1.2 or newer; added **12 focused egress/TLS regression tests** and made them mandatory in CI.
-- Added [v2.0.0 release gates](docs/v2.0.0-release-gates.md), explicitly separating automated checks from live infrastructure and independent-review requirements.
+- JWKS TLS now explicitly requires TLS 1.2 or newer; added focused egress/TLS regression tests (`backend/test_jwks_ssrf.py`), IPv4-mapped IPv6/CGNAT rejection, 300s JWKS cache expiry + key-removal purging, non-finite JWT `NumericDate` (`NaN`/`Infinity`/`10**1000`) rejection, and HTTPS pinned SAN mismatch verification.
+- Hardened `backend/server.py` (`2.0.0-rc.1`): strict JSON object & scalar validation (`400`), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, `Content-Security-Policy`, bounded `SlidingWindowRateLimiter` ignoring untrusted `X-Forwarded-For`, tenant-scoped `OperationTracker` counters, and resolved both open CodeQL alerts (`py/http-response-splitting` in `backend/server.py` & `py/clear-text-logging-sensitive-data` in `scripts/security_scan.py`).
+- Hardened `halflife-engine` strict TLS (`SENTINELCORE_ALLOW_INSECURE_HTTP=1` cannot bypass `require_tls=True` or `SENTINELCORE_PRODUCTION=1`, `validate_ssl_context()` rejects `CERT_NONE`/`check_hostname=False`), added truncated/corrupted SQLite backup tests, C++ `invoke`/`landingpad` + signed/unsigned overflow tests (`test_mirage.py`), full installed+declared SBOM inventory (`scripts/generate_sbom.py`), [docs/api-reference.md](docs/api-reference.md), [docs/configuration.md](docs/configuration.md), and [v2.0.0 release gates](docs/v2.0.0-release-gates.md).
 
 ### Release status
 
